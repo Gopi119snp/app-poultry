@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../services/app_lock_service.dart';
@@ -34,6 +35,10 @@ class _AppLockSetupScreenState extends State<AppLockSetupScreen> {
   @override
   void initState() {
     super.initState();
+    // Keyboard se PIN lene ke liye focus lo (laptop/desktop).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
     _checkBiometric();
   }
 
@@ -47,6 +52,7 @@ class _AppLockSetupScreenState extends State<AppLockSetupScreen> {
   }
 
   void _onDigit(String digit) {
+    _focusNode.requestFocus();
     setState(() => _error = null);
     if (_step == 0) {
       if (_pin.length >= 4) return;
@@ -62,6 +68,7 @@ class _AppLockSetupScreenState extends State<AppLockSetupScreen> {
   }
 
   void _onBackspace() {
+    _focusNode.requestFocus();
     setState(() {
       _error = null;
       if (_step == 0) {
@@ -96,134 +103,165 @@ class _AppLockSetupScreenState extends State<AppLockSetupScreen> {
     Get.offAll(() => widget.nextScreen);
   }
 
+  // ✅ NAYA — physical keyboard support (laptop): number row aur numpad ke
+  // digits PIN mein jaate hain, Backspace ek digit hatata hai. 4 digit poore
+  // hote hi PIN apne aap submit hota hai (on-screen keypad jaisa hi).
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (_isSaving) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.backspace) {
+      _onBackspace();
+      return KeyEventResult.handled;
+    }
+    final ch = event.character;
+    if (ch != null && ch.length == 1 && RegExp(r'^[0-9]$').hasMatch(ch)) {
+      _onDigit(ch);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     final currentPin = _step == 0 ? _pin : _confirmPin;
 
-    return PopScope(
-      canPop: false, // Ye screen skip/back nahi ho sakti — mandatory hai
-      child: Scaffold(
-        backgroundColor: primaryGreen,
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 84,
-                  height: 84,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: Colors.white.withOpacity(0.25),
-                      width: 1.5,
-                    ),
-                  ),
-                  child: const Icon(
-                    Icons.shield_rounded,
-                    size: 42,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  _step == 0 ? 'App Lock Set Karo' : 'PIN Confirm Karo',
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _step == 0
-                      ? 'Apna surakshit 4-digit PIN banao'
-                      : 'Wahi PIN dobara daalo',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: Colors.white.withOpacity(0.8),
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 32),
-
-                // PIN dots
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: List.generate(4, (i) {
-                    final filled = i < currentPin.length;
-                    return Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 8),
-                      width: 16,
-                      height: 16,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: filled
-                            ? Colors.white
-                            : Colors.white.withOpacity(0.25),
-                      ),
-                    );
-                  }),
-                ),
-
-                if (_error != null) ...[
-                  const SizedBox(height: 14),
-                  Text(
-                    _error!,
-                    style: const TextStyle(
-                      color: Colors.redAccent,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-
-                const SizedBox(height: 32),
-
-                if (_isSaving)
-                  const CircularProgressIndicator(color: Colors.white)
-                else
-                  _buildNumberPad(),
-
-                if (!_isCheckingBiometric && _biometricAvailable) ...[
-                  const SizedBox(height: 28),
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: _onKey,
+      child: PopScope(
+        canPop: false, // Ye screen skip/back nahi ho sakti — mandatory hai
+        child: Scaffold(
+          backgroundColor: primaryGreen,
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
+                    width: 84,
+                    height: 84,
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.08),
-                      borderRadius: BorderRadius.circular(12),
+                      color: Colors.white.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: Colors.white.withOpacity(0.25),
+                        width: 1.5,
+                      ),
                     ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.fingerprint_rounded,
-                          color: Colors.white,
+                    child: const Icon(
+                      Icons.shield_rounded,
+                      size: 42,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    _step == 0 ? 'App Lock Set Karo' : 'PIN Confirm Karo',
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _step == 0
+                        ? 'Apna surakshit 4-digit PIN banao'
+                        : 'Wahi PIN dobara daalo',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.white.withOpacity(0.8),
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 32),
+
+                  // PIN dots
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(4, (i) {
+                      final filled = i < currentPin.length;
+                      return Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 8),
+                        width: 16,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: filled
+                              ? Colors.white
+                              : Colors.white.withOpacity(0.25),
                         ),
-                        const SizedBox(width: 10),
-                        const Expanded(
-                          child: Text(
-                            'Face/Fingerprint se bhi unlock karo',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 12.5,
+                      );
+                    }),
+                  ),
+
+                  if (_error != null) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      _error!,
+                      style: const TextStyle(
+                        color: Colors.redAccent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+
+                  const SizedBox(height: 32),
+
+                  if (_isSaving)
+                    const CircularProgressIndicator(color: Colors.white)
+                  else
+                    _buildNumberPad(),
+
+                  if (!_isCheckingBiometric && _biometricAvailable) ...[
+                    const SizedBox(height: 28),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.fingerprint_rounded,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                              'Face/Fingerprint se bhi unlock karo',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.5,
+                              ),
                             ),
                           ),
-                        ),
-                        Switch(
-                          value: _biometricEnabled,
-                          activeColor: Colors.white,
-                          onChanged: (v) =>
-                              setState(() => _biometricEnabled = v),
-                        ),
-                      ],
+                          Switch(
+                            value: _biometricEnabled,
+                            activeColor: Colors.white,
+                            onChanged: (v) =>
+                                setState(() => _biometricEnabled = v),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

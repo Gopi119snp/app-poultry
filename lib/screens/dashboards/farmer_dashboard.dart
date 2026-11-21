@@ -6,6 +6,7 @@ import '../../services/session_service.dart';
 import '../../services/company_store.dart';
 import '../welcome_screen.dart';
 import '../farmers/batch_detail_screen.dart';
+import 'farmer_self_profile_screen.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // FARMER DASHBOARD — Company Farmer ka home. Sirf VIEW + apna Settlement
@@ -264,6 +265,7 @@ class _FarmerHomeTab extends StatelessWidget {
     final name = farmerData?['name'] as String? ?? ownerName;
     final phone = farmerData?['phone'] as String? ?? '';
     final accountNumber = farmerData?['accountNumber'] as String? ?? '';
+    final farmerId = farmerData?['id']?.toString() ?? '';
 
     final activeBatch = _findActiveBatch(farmerData);
     final completed = _findCompletedBatches(farmerData);
@@ -300,6 +302,32 @@ class _FarmerHomeTab extends StatelessWidget {
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.person_rounded, color: Colors.white),
+            tooltip: 'Mera Profile',
+            onPressed: farmerData == null
+                ? () {
+                    Get.snackbar(
+                      'Thoda Ruko',
+                      'Profile abhi load ho rahi hai, dobara try karein.',
+                      backgroundColor: Colors.orange.shade700,
+                      colorText: Colors.white,
+                      snackPosition: SnackPosition.BOTTOM,
+                      margin: const EdgeInsets.all(15),
+                    );
+                  }
+                : () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => FarmerSelfProfileScreen(
+                          farmerId: farmerId,
+                          farmerData: farmerData!,
+                        ),
+                      ),
+                    );
+                  },
+          ),
           IconButton(
             icon: const Icon(Icons.logout, color: Colors.white),
             onPressed: () async {

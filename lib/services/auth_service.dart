@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 
+import 'cloud_functions_client.dart';
 import 'company_store.dart';
 import 'firebase_bootstrap.dart';
 import 'session_service.dart';
@@ -524,13 +525,9 @@ class AuthService {
   Future<FarmerPhoneCheckResult> checkCompanyFarmerPhone(String phone) async {
     final normalized = _normalizePhone(phone);
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'checkCompanyFarmerPin',
-      );
-      final result = await callable.call<Map<String, dynamic>>({
+      final data = await CloudFunctionsClient.call('checkCompanyFarmerPin', {
         'phone': normalized,
       });
-      final data = Map<String, dynamic>.from(result.data as Map);
 
       if (data['exists'] != true) {
         return FarmerPhoneCheckResult(exists: false, hasPin: false);
@@ -563,22 +560,42 @@ class AuthService {
   }) async {
     try {
       final normalized = _normalizePhone(phone);
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'setupCompanyFarmerPin',
-      );
-      final result = await callable.call<Map<String, dynamic>>({
+      final data = await CloudFunctionsClient.call('setupCompanyFarmerPin', {
         'phone': normalized,
         'dob': dob,
         'pin': pin,
       });
-      final data = Map<String, dynamic>.from(result.data as Map);
 
       await _auth.signInWithCustomToken(data['customToken'] as String);
 
       final resolvedCompanyId = data['companyId'] as String;
+      final farmerName = data['farmerName'] as String? ?? '';
+
+      // ✅ FIX — users/{uid} link AB YAHAN, activateCompany() (jo Firestore
+      // se seedha hydrate karta hai) se PEHLE banata hai. Pehle ye sirf
+      // neeche _finalizeSession() mein banta tha, jo activateCompany() ke
+      // BAAD chalta tha — matlab hydrateFromCloud() ka pehla read tab hota
+      // tha jab users/{uid} document abhi tak exist hi nahi karta tha.
+      // firestore.rules ka belongsToCompany() check Company Farmer ke liye
+      // isi users/{uid}.companyId lookup par depend karta hai (Owner ke
+      // liye uid==companyId wala shortcut chalta hai, farmer ke liye nahi)
+      // — isliye ye pehla hydrate silently permission-denied ho jaata tha
+      // aur local cache khaali reh jaata tha (sirf purane cached data ki
+      // wajah se ye chhup jaata tha). Ab link pehle bana ke hydrate karte
+      // hain, taaki rule turant pass ho jaye.
+      final uid = _auth.currentUser?.uid;
+      if (uid != null && FirebaseBootstrap.isReady) {
+        await CompanyStore.instance.linkAuthUser(
+          authUid: uid,
+          companyId: resolvedCompanyId,
+          role: 'Company Farmer',
+          phone: normalized,
+          displayName: farmerName,
+        );
+      }
+
       await CompanyStore.instance.activateCompany(resolvedCompanyId);
 
-      final farmerName = data['farmerName'] as String? ?? '';
       final profile = {
         'ownerName': data['ownerName'] ?? '',
         'companyName': data['companyName'] ?? '',
@@ -618,21 +635,34 @@ class AuthService {
   }) async {
     try {
       final normalized = _normalizePhone(phone);
-      final callable = FirebaseFunctions.instance.httpsCallable(
+      final data = await CloudFunctionsClient.call(
         'loginCompanyFarmerWithPin',
+        {'phone': normalized, 'pin': pin},
       );
-      final result = await callable.call<Map<String, dynamic>>({
-        'phone': normalized,
-        'pin': pin,
-      });
-      final data = Map<String, dynamic>.from(result.data as Map);
 
       await _auth.signInWithCustomToken(data['customToken'] as String);
 
       final resolvedCompanyId = data['companyId'] as String;
+      final farmerName = data['farmerName'] as String? ?? '';
+
+      // ✅ FIX — same reordering as setupCompanyFarmerPin() above: link
+      // users/{uid} BEFORE activateCompany()'s hydrate call, so the
+      // belongsToCompany() Firestore rule passes on the very first read
+      // instead of silently permission-denying and leaving the local
+      // cache empty.
+      final uid = _auth.currentUser?.uid;
+      if (uid != null && FirebaseBootstrap.isReady) {
+        await CompanyStore.instance.linkAuthUser(
+          authUid: uid,
+          companyId: resolvedCompanyId,
+          role: 'Company Farmer',
+          phone: normalized,
+          displayName: farmerName,
+        );
+      }
+
       await CompanyStore.instance.activateCompany(resolvedCompanyId);
 
-      final farmerName = data['farmerName'] as String? ?? '';
       final profile = {
         'ownerName': data['ownerName'] ?? '',
         'companyName': data['companyName'] ?? '',
@@ -676,22 +706,31 @@ class AuthService {
   }) async {
     try {
       final normalized = _normalizePhone(phone);
-      final callable = FirebaseFunctions.instance.httpsCallable(
+      final data = await CloudFunctionsClient.call(
         'resetCompanyFarmerPinWithDob',
+        {'phone': normalized, 'dob': dob, 'newPin': newPin},
       );
-      final result = await callable.call<Map<String, dynamic>>({
-        'phone': normalized,
-        'dob': dob,
-        'newPin': newPin,
-      });
-      final data = Map<String, dynamic>.from(result.data as Map);
 
       await _auth.signInWithCustomToken(data['customToken'] as String);
 
       final resolvedCompanyId = data['companyId'] as String;
+      final farmerName = data['farmerName'] as String? ?? '';
+
+      // ✅ FIX — same reordering as the other two Company Farmer methods
+      // above: link users/{uid} BEFORE activateCompany()'s hydrate call.
+      final uid = _auth.currentUser?.uid;
+      if (uid != null && FirebaseBootstrap.isReady) {
+        await CompanyStore.instance.linkAuthUser(
+          authUid: uid,
+          companyId: resolvedCompanyId,
+          role: 'Company Farmer',
+          phone: normalized,
+          displayName: farmerName,
+        );
+      }
+
       await CompanyStore.instance.activateCompany(resolvedCompanyId);
 
-      final farmerName = data['farmerName'] as String? ?? '';
       final profile = {
         'ownerName': data['ownerName'] ?? '',
         'companyName': data['companyName'] ?? '',

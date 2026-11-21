@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+import 'package:poultrypro/screens/auth/app_lock_timeout_tile.dart';
+import 'package:poultrypro/services/cloud_functions_client.dart';
 import '../welcome_screen.dart';
 
 /// ⭐ NAYA — "Delete My Account" / "Account Deletion Request" ko Profile
@@ -125,9 +126,9 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
                   : () async {
                       setDialogState(() => isDeleting = true);
                       try {
-                        final callable = FirebaseFunctions.instance
-                            .httpsCallable('deleteMyAccount');
-                        await callable.call({'companyId': widget.companyId});
+                        await CloudFunctionsClient.call('deleteMyAccount', {
+                          'companyId': widget.companyId,
+                        });
                         if (!mounted) return;
                         Navigator.pop(context, true);
                       } catch (e) {
@@ -215,10 +216,7 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
     if (confirmed != true) return;
 
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'requestAccountDeletionByStaff',
-      );
-      await callable.call({
+      await CloudFunctionsClient.call('requestAccountDeletionByStaff', {
         'phone': widget.phone,
         'name': widget.currentUserName,
         'role': widget.currentUserRole,
@@ -261,6 +259,16 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // ✅ NAYA — App Lock kitni der baad lage (Turant/30s/1m/5m)
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: const AppLockTimeoutTile(),
+            ),
+            const SizedBox(height: 16),
             Container(
               decoration: BoxDecoration(
                 color: Colors.red.shade50,

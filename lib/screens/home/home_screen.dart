@@ -33,6 +33,7 @@ import 'feed_stock_history_screen.dart';
 import 'all_recent_activity_screen.dart';
 import 'income_engine.dart';
 import '../staff/farmer_allocation_screen.dart'; // ✅ Added import for Farmer Allocation
+import '../farmers/correction_requests_screen.dart'; // ✅ NEW — Farmer correction requests
 
 class HomeScreen extends StatefulWidget {
   final String ownerName;
@@ -57,6 +58,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   int _farmerCount = 0;
   int _activeBatchCount = 0;
+  int _pendingCorrectionRequests = 0; // ✅ NEW
   final List<Map<String, dynamic>> _liftingFarmers = [];
 
   double _currentMonthIncome = 0.0;
@@ -395,6 +397,15 @@ class _HomeScreenState extends State<HomeScreen>
     final maxLifting =
         await CompanyStore.instance.getInt('maxLiftingDays') ?? 60;
 
+    // ✅ NEW — Farmer correction requests ka pending count (Correction
+    // Requests tile ke badge ke liye)
+    final correctionRequestsRaw = await CompanyStore.instance.getJsonList(
+      'farmerCorrectionRequests',
+    );
+    final pendingCorrectionCount = correctionRequestsRaw
+        .where((r) => (r['status'] ?? 'pending') == 'pending')
+        .length;
+
     final now = DateTime.now();
     final currentMonthFilter = AppDateFilter(
       label: 'Current Month',
@@ -487,6 +498,7 @@ class _HomeScreenState extends State<HomeScreen>
       _currentMonthName = monthLabel;
       _minLiftingDays = minLifting;
       _maxLiftingDays = maxLifting;
+      _pendingCorrectionRequests = pendingCorrectionCount; // ✅ NEW
       _liftingFarmers.clear();
       _recentActivitiesList.clear();
 
@@ -5222,6 +5234,38 @@ class _HomeScreenState extends State<HomeScreen>
               const SizedBox(height: 22),
               const Divider(height: 1, color: Color(0xFFF0F0F0)),
               const SizedBox(height: 20),
+
+              // ✅ NEW — Farmer Correction Requests. Kisi permission node se
+              // gated nahi hai (naya standalone feature) — jo bhi ye
+              // shortcuts menu khol sakta hai (Owner/Office Manager), use
+              // ye tile dikhega.
+              _premiumSheetTile(
+                icon: Icons.fact_check_rounded,
+                iconBg: const Color(0xFFFFF3E0),
+                iconColor: Colors.deepOrange,
+                title: 'Correction Requests',
+                subtitle:
+                    'Farmers ki galat lagti details ki request dekho aur update karo',
+                badgeText: _pendingCorrectionRequests > 0
+                    ? '$_pendingCorrectionRequests Pending'
+                    : 'Koi Pending Nahi',
+                badgeColor: _pendingCorrectionRequests > 0
+                    ? Colors.red.shade50
+                    : Colors.green.shade50,
+                badgeTextColor: _pendingCorrectionRequests > 0
+                    ? Colors.red.shade700
+                    : primaryGreen,
+                onTap: () {
+                  Navigator.pop(context);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const CorrectionRequestsScreen(),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
 
               if (_canViewSettlement) ...[
                 _premiumSheetTile(

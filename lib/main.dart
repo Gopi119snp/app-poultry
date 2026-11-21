@@ -6,6 +6,7 @@ import 'screens/welcome_screen.dart';
 import 'screens/home/home_screen.dart';
 import 'screens/dashboards/farmer_dashboard.dart';
 import 'screens/auth/app_lock_screen.dart';
+import 'screens/update/update_gate.dart'; // ✅ NAYA — self-update popup / block screen
 import 'services/company_store.dart';
 import 'services/firebase_bootstrap.dart';
 import 'services/session_service.dart';
@@ -89,18 +90,22 @@ class _TrackoAppState extends State<TrackoApp> with WidgetsBindingObserver {
       // ✅ App Lock Overlay — jab bhi AppLockService.isLocked true ho, ye
       // poori app ke upar ek full-screen lock-screen dikha deta hai. Isse
       // koi bhi screen (jahan bhi user ho) turant lock ho jaati hai.
+      // ✅ NAYA — UpdateGate sabse bahar: naya version aane par popup (soft)
+      // ya poori screen (hard) dikhata hai. Andar wahi App Lock overlay.
       builder: (context, child) {
-        return Stack(
-          children: [
-            child ?? const SizedBox.shrink(),
-            ValueListenableBuilder<bool>(
-              valueListenable: AppLockService.instance.isLocked,
-              builder: (context, locked, _) {
-                if (!locked) return const SizedBox.shrink();
-                return const AppLockScreen();
-              },
-            ),
-          ],
+        return UpdateGate(
+          child: Stack(
+            children: [
+              child ?? const SizedBox.shrink(),
+              ValueListenableBuilder<bool>(
+                valueListenable: AppLockService.instance.isLocked,
+                builder: (context, locked, _) {
+                  if (!locked) return const SizedBox.shrink();
+                  return const AppLockScreen();
+                },
+              ),
+            ],
+          ),
         );
       },
     );
@@ -128,8 +133,44 @@ class _SplashScreenState extends State<SplashScreen> {
     final companyId = await SessionService.companyId;
     final role = await SessionService.currentRole ?? 'owner'; // ← Role check
 
+    // ✅ NEW — cold-start (app dobara khulna, session already saved) par
+    // bhi login jaisa hi behaviour chahiye. Isliye "kaun abhi login hai"
+    // wali identity values (apna naam + apna phone) yahan, activateCompany()
+    // se PEHLE, capture kar lete hain.
+    final currentName = await SessionService.currentName ?? '';
+    final loggedInPhone = await SessionService.phone ?? '';
+    final loggedInIndustry = await SessionService.industry ?? 'poultry';
+
     if (isLoggedIn && companyId != null) {
       await CompanyStore.instance.activateCompany(companyId);
+
+      // ✅ FIX — activateCompany() ke andar hydrateFromCloud() company ka
+      // profile document (companies/{companyId}) seedha SharedPreferences
+      // mein likh deta hai — us document mein Owner ka APNA 'ownerName',
+      // 'companyName', 'phone', 'industry', 'authEmail' hota hai, aur wo
+      // seedha SessionService ki hi keys ('ownerName', 'phone', waghera)
+      // par overwrite ho jaata hai. Owner ke liye ye harmless hai (values
+      // match karti hain), lekin Company Farmer (jiska apna alag phone
+      // number hai) ke liye ye uski 'phone' key ko Owner ke phone se
+      // silently badal deta hai — jisse FarmerDashboard ka phone-based
+      // lookup fail ho jaata hai (batch gayab, naam Owner ka dikhta hai).
+      // Fresh login (_finalizeSession) mein ye turant restore ho jaata
+      // hai, lekin cold-start mein pehle koi restore step nahi tha — ab
+      // yahan Company Farmer ke liye wahi restore karte hain.
+      // (company_store.dart mein _writeProfileToPrefs() se ab 'phone'
+      // permanently exclude bhi kar diya gaya hai — ye restore isliye
+      // bhi rakha hai taaki cold-start behaviour login jaisa hi rahe.)
+      if (role.trim() == 'Company Farmer' && loggedInPhone.isNotEmpty) {
+        await SessionService.saveLoginSession(
+          companyId: companyId,
+          role: role,
+          displayName: currentName,
+          ownerName: ownerName,
+          companyName: companyName,
+          phone: loggedInPhone,
+          industry: loggedInIndustry,
+        );
+      }
     }
 
     if (!mounted) return;
@@ -159,7 +200,14 @@ class _SplashScreenState extends State<SplashScreen> {
           Get.off(
             () => SubscriptionGate(
               child: FarmerDashboard(
-                ownerName: ownerName,
+                // ✅ FIX — pehle yahan 'ownerName' (Company Owner ka asli
+                // naam) diya jaata tha, jo FarmerDashboard mein Farmer ke
+                // naam ki jagah galti se dikh jaata tha jab uska apna
+                // phone-match fail hota tha. Ab farmer ka apna currentName
+                // (jo login ke waqt save hua tha) diya ja raha hai — fresh
+                // login (_submitFarmerPin) mein bhi yahi (result.displayName)
+                // diya jaata hai, isliye behaviour consistent hai.
+                ownerName: currentName,
                 companyName: companyName,
               ),
             ),

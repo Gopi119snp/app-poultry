@@ -29,6 +29,11 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <!-- ====== ✅ NAYA: Self-update (app ke andar se naya APK install karne ke liye) ======
+         NOTE: Play Store build banate waqt ye line hata dena (Play ise review mein
+         rokta hai, aur wahan self-update ki zaroorat hi nahi). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- ====== Optional: Camera feature (not required, but good to have) ====== -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 

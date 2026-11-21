@@ -2,11 +2,11 @@ import 'dart:async'; // ✅ FIX — naya import, StreamController ke liye
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart'; // 🛑 NAYA — resolvePhoneLookup call karne ke liye
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cloud_functions_client.dart';
 import 'firebase_bootstrap.dart';
 import 'session_service.dart';
 
@@ -74,6 +74,10 @@ class CompanyStore {
     'staffPerformanceBenchmarkConfig', // ✅ NEW — Staff Performance ke Good/Average/Poor numbers
     'subscriptionStatus', // 'trial' | 'active' | 'expired'
     'trialExpiry', // ISO8601 string — company banne ke 7 din baad
+    // ✅ NEW — Company Farmer apne profile ki galat lagti details ke liye
+    // "correction request" bhejta hai; Owner/Office Manager ise apne
+    // Correction Requests screen mein dekh ke approve/dismiss karte hain.
+    'farmerCorrectionRequests',
   };
 
   static const intKeys = {
@@ -300,13 +304,9 @@ class CompanyStore {
     if (normalized.isEmpty) return null;
 
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'resolveFarmerCompany',
-      );
-      final result = await callable.call<Map<String, dynamic>>({
+      final data = await CloudFunctionsClient.call('resolveFarmerCompany', {
         'phone': normalized,
       });
-      final data = Map<String, dynamic>.from(result.data as Map);
 
       if (data['exists'] != true) return null;
 
@@ -364,13 +364,9 @@ class CompanyStore {
     if (normalized.isEmpty) return null;
 
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'resolvePhoneLookup',
-      );
-      final result = await callable.call<Map<String, dynamic>>({
+      final data = await CloudFunctionsClient.call('resolvePhoneLookup', {
         'phone': normalized,
       });
-      final data = Map<String, dynamic>.from(result.data as Map);
 
       if (data['exists'] != true) return null;
 
@@ -554,6 +550,32 @@ class CompanyStore {
       final k = entry.key;
       if (entry.value == null) continue;
       if (k == 'createdAt' || k == 'updatedAt') continue;
+      // ✅ FIX — 'phone' ko yahan se explicitly EXCLUDE kiya gaya hai.
+      //
+      // Ye Firestore document (companies/{companyId}) hamesha COMPANY
+      // OWNER ka apna registration profile hota hai — iska 'phone' field
+      // hamesha Owner ka phone number hota hai, chahe abhi login kaun bhi
+      // ho (Owner, Office Manager, Field Manager, ya Company Farmer).
+      //
+      // SessionService.phone ('phone' SharedPreferences key) ka matlab
+      // hamesha "ABHI KAUN LOGIN HAI" hota hai — jo login ke waqt
+      // (AuthService._finalizeSession ya main.dart cold-start restore)
+      // explicitly set hota hai. Pehle ye generic loop dono alag concepts
+      // ko ek hi key ('phone') mein mix kar deta tha — jab bhi
+      // hydrateFromCloud() ya real-time listener (_startRealtimeListeners)
+      // chalta (jo poori app session mein baar-baar chal sakta hai), ye
+      // Owner ka phone Company Farmer/Manager ke session phone ko
+      // silently overwrite kar deta tha. Isse farmer ka apna phone-based
+      // data lookup (FarmerDashboard mein) fail ho jaata tha — batch
+      // gayab, naam Owner ka dikhna, waghera.
+      //
+      // 'phone' ko kabhi is generic sync ki zaroorat nahi thi — login ke
+      // har path (fresh login + cold-start restore) already khud
+      // SessionService.phone ko sahi (jo login kar raha hai uska) phone
+      // se set karta hai. Isliye yahan se hata dena 100% safe hai aur
+      // corruption ko permanently rok deta hai — Owner ke liye bhi kuch
+      // nahi badalta (uska phone waisay hi login ke waqt set ho jaata hai).
+      if (k == 'phone') continue;
       if (entry.value is String) {
         await prefs.setString(k, entry.value as String);
       } else if (entry.value is int) {

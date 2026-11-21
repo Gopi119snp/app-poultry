@@ -29,6 +29,29 @@ class AppLockService {
   static const _kPinHash = 'app_lock_pin_hash';
   static const _kBiometricEnabled = 'app_lock_biometric_enabled';
   static const _kSetupDone = 'app_lock_setup_done';
+  static const _kGraceSeconds = 'app_lock_grace_seconds';
+
+  /// Default grace period — app itni der (seconds) tak background mein rahe
+  /// to wapas aane par PIN NAHI maangta. 5 minute.
+  static const int defaultGraceSeconds = 300;
+
+  /// User ke liye available options (seconds). 0 = turant lock.
+  static const List<int> graceOptions = [0, 30, 60, 300];
+
+  static String graceLabel(int seconds) {
+    switch (seconds) {
+      case 0:
+        return 'Turant';
+      case 30:
+        return '30 second';
+      case 60:
+        return '1 minute';
+      case 300:
+        return '5 minute';
+      default:
+        return '$seconds second';
+    }
+  }
 
   final LocalAuthentication _localAuth = LocalAuthentication();
 
@@ -41,6 +64,10 @@ class AppLockService {
   String? lastBiometricError;
 
   bool _wasBackgrounded = false;
+
+  // ✅ NAYA — app background mein kab gaya (millis). Resume par isse dekhte
+  // hain ki kitni der door raha; grace period ke andar ho to PIN nahi maangte.
+  int? _pausedAtMs;
 
   // ✅ CRITICAL FIX: Jab Android ka system biometric dialog khulta hai
   // (Face/Fingerprint prompt), wo Flutter app ko technically "pause"
@@ -73,6 +100,28 @@ class AppLockService {
     final storedHash = prefs.getString(_kPinHash);
     if (storedHash == null) return false;
     return storedHash == _hashPin(pin);
+  }
+
+  /// "PIN bhool gaye?" flow ke liye — purana PIN, biometric preference aur
+  /// setup flag hata deta hai, taaki dobara login ke baad app naya App Lock
+  /// PIN set karwaye (routeAfterAuth() setupDone=false dekhkar Setup Screen
+  /// dikhata hai).
+  Future<void> resetPin() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kPinHash);
+    await prefs.remove(_kBiometricEnabled);
+    await prefs.remove(_kSetupDone);
+  }
+
+  // ── Grace period (kitni der baad lock lage) ─────────────────────────────
+  Future<int> getGraceSeconds() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_kGraceSeconds) ?? defaultGraceSeconds;
+  }
+
+  Future<void> setGraceSeconds(int seconds) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kGraceSeconds, seconds);
   }
 
   // ── Biometric preference ────────────────────────────────────────────────
@@ -165,6 +214,9 @@ class AppLockService {
       return;
     }
     _wasBackgrounded = true;
+    // Pehla pause hi count hota hai (desktop par inactive/hidden/paused
+    // events lagataar aa sakte hain).
+    _pausedAtMs ??= DateTime.now().millisecondsSinceEpoch;
   }
 
   /// App resume hua (minimize se wapas aaya). Agar user logged-in hai aur
@@ -181,12 +233,30 @@ class AppLockService {
     }
     if (!_wasBackgrounded) return;
     _wasBackgrounded = false;
+    final pausedAt = _pausedAtMs;
+    _pausedAtMs = null;
 
     final loggedIn = await SessionService.isLoggedIn;
     if (!loggedIn) return;
 
     final setupDone = await isSetupDone();
     if (!setupDone) return; // Setup abhi hua hi nahi (edge case)
+
+    // ✅ NAYA — grace period: agar app thodi der hi background mein tha to
+    // PIN nahi maangte. Cold start (app band karke dobara kholna) par ye
+    // check nahi chalta — wahan lockIfNeeded() hamesha lock karta hai.
+    final grace = await getGraceSeconds();
+    if (grace > 0 && pausedAt != null) {
+      final elapsedMs = DateTime.now().millisecondsSinceEpoch - pausedAt;
+      // elapsedMs < 0 matlab device ki clock peeche ki gayi — security ke
+      // liye lock kar do (grace nahi milta).
+      if (elapsedMs >= 0 && elapsedMs < grace * 1000) {
+        debugPrint(
+          '[AppLockService] resume within grace (${elapsedMs}ms < ${grace}s) — no lock',
+        );
+        return;
+      }
+    }
 
     isLocked.value = true;
   }

@@ -2,6 +2,8 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
+import 'cloud_functions_client.dart';
+
 /// ============================================================================
 /// OtpService — Real Firebase Phone Auth (SMS OTP) wrapper
 /// ============================================================================
@@ -138,15 +140,11 @@ class OtpService {
     required String newPassword,
   }) async {
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'resetPasswordAfterOtp',
-      );
-      final result = await callable.call(<String, dynamic>{
+      final data = await CloudFunctionsClient.call('resetPasswordAfterOtp', {
         'email': email.trim().toLowerCase(),
         'resetToken': resetToken,
         'newPassword': newPassword,
       });
-      final data = result.data;
       if (data is Map && data['success'] == true) return null;
       return 'Password reset fail ho gaya';
     } on FirebaseFunctionsException catch (e) {
@@ -162,14 +160,10 @@ class OtpService {
   /// warna resetToken string.
   Future<String?> verifyEmailOtpForReset(String email, String code) async {
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'verifyEmailOtpForReset',
-      );
-      final result = await callable.call(<String, dynamic>{
+      final data = await CloudFunctionsClient.call('verifyEmailOtpForReset', {
         'email': email.trim().toLowerCase(),
         'code': code.trim(),
       });
-      final data = result.data;
       if (data is Map && data['success'] == true) {
         return data['resetToken'] as String?;
       }
@@ -189,9 +183,9 @@ class OtpService {
     final trimmed = email.trim().toLowerCase();
     if (trimmed.isEmpty) return 'Email address daalo';
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable('sendEmailOtp');
-      final result = await callable.call(<String, dynamic>{'email': trimmed});
-      final data = result.data;
+      final data = await CloudFunctionsClient.call('sendEmailOtp', {
+        'email': trimmed,
+      });
       if (data is Map && data['success'] == true) return null;
       return 'Email OTP bhejne mein fail ho gaya';
     } on FirebaseFunctionsException catch (e) {
@@ -205,14 +199,10 @@ class OtpService {
   /// Return `true` = code sahi tha, `false` = galat/expire ho gaya.
   Future<bool> verifyEmailOtp(String email, String code) async {
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'verifyEmailOtp',
-      );
-      final result = await callable.call(<String, dynamic>{
+      final data = await CloudFunctionsClient.call('verifyEmailOtp', {
         'email': email.trim().toLowerCase(),
         'code': code.trim(),
       });
-      final data = result.data;
       return data is Map && data['success'] == true;
     } catch (e) {
       debugPrint('[OtpService] verifyEmailOtp failed: $e');

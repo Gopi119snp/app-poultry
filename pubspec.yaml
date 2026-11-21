@@ -50,6 +50,9 @@ dependencies:
   shared_preferences: ^2.3.3
   uuid: ^4.5.1
 
+  # ✅ NAYA — app ka asli installed version padhne ke liye (self-update check)
+  package_info_plus: ^8.0.2
+
   # ML Kit (Modular - Recommended)
   google_mlkit_image_labeling: ^0.12.0
   google_mlkit_face_detection: ^0.11.0
