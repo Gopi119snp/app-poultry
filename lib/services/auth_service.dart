@@ -11,6 +11,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'cloud_functions_client.dart';
 import 'company_store.dart';
 import 'firebase_bootstrap.dart';
+import 'login_attempt_guard.dart';
 import 'session_service.dart';
 
 class AuthResult {
@@ -346,7 +347,44 @@ class AuthService {
   }
 
   /// Phone + password login — Owner, Manager, Personal Farmer.
+  ///
+  /// 🔒 Galat password par: "N baar bacha hai" message, aur 5 galat tries ke
+  /// baad us number se login 24 ghante ke liye lock (LoginAttemptGuard).
   Future<AuthResult> loginWithPhonePassword({
+    required String phone,
+    required String password,
+  }) async {
+    final normalizedPhone = _normalizePhone(phone);
+
+    final lockMs = await LoginAttemptGuard.remainingLockMs(normalizedPhone);
+    if (lockMs > 0) {
+      return AuthResult.fail(LoginAttemptGuard.lockedMessage(lockMs));
+    }
+
+    final result = await _loginWithPhonePasswordCore(
+      phone: phone,
+      password: password,
+    );
+
+    if (result.success) {
+      await LoginAttemptGuard.reset(normalizedPhone);
+      return result;
+    }
+
+    // Sirf "credential galat" wali failure gini jaati hai — internet na hona
+    // ya server error jaisi failures tries mein nahi ginte.
+    if (result.errorMessage == 'Phone ya password galat hai') {
+      final st = await LoginAttemptGuard.recordFailure(normalizedPhone);
+      return AuthResult.fail(
+        st.locked
+            ? LoginAttemptGuard.lockedMessage(st.remainingMs)
+            : LoginAttemptGuard.wrongMessage(st.attemptsLeft),
+      );
+    }
+    return result;
+  }
+
+  Future<AuthResult> _loginWithPhonePasswordCore({
     required String phone,
     required String password,
   }) async {
@@ -633,35 +671,29 @@ class AuthService {
     required String phone,
     required String pin,
   }) async {
+    final sw = Stopwatch()..start();
+    void lap(String step) =>
+        debugPrint('[FarmerLoginTiming] $step: ${sw.elapsedMilliseconds}ms');
     try {
       final normalized = _normalizePhone(phone);
       final data = await CloudFunctionsClient.call(
         'loginCompanyFarmerWithPin',
         {'phone': normalized, 'pin': pin},
       );
+      lap('server call');
 
       await _auth.signInWithCustomToken(data['customToken'] as String);
+      lap('signInWithCustomToken');
 
       final resolvedCompanyId = data['companyId'] as String;
       final farmerName = data['farmerName'] as String? ?? '';
 
-      // ✅ FIX — same reordering as setupCompanyFarmerPin() above: link
-      // users/{uid} BEFORE activateCompany()'s hydrate call, so the
-      // belongsToCompany() Firestore rule passes on the very first read
-      // instead of silently permission-denying and leaving the local
-      // cache empty.
-      final uid = _auth.currentUser?.uid;
-      if (uid != null && FirebaseBootstrap.isReady) {
-        await CompanyStore.instance.linkAuthUser(
-          authUid: uid,
-          companyId: resolvedCompanyId,
-          role: 'Company Farmer',
-          phone: normalized,
-          displayName: farmerName,
-        );
-      }
-
+      // Ab client se `users/{uid}` likhne ki zaroorat nahi — server
+      // (ensureFarmerAuthUser) ye doc pehle hi bana chuka hota hai, isliye
+      // ek faltu Firestore write bach gaya. (Hydrate se pehle doc maujood hai,
+      // isliye belongsToCompany() rule pehli read par hi pass ho jata hai.)
       await CompanyStore.instance.activateCompany(resolvedCompanyId);
+      lap('activateCompany');
 
       final profile = {
         'ownerName': data['ownerName'] ?? '',
@@ -675,6 +707,7 @@ class AuthService {
         profile: profile,
         phoneOverride: normalized,
       );
+      lap('finalizeSession');
 
       return AuthResult.ok(
         companyId: resolvedCompanyId,
@@ -866,7 +899,9 @@ class AuthService {
     final uid = _auth.currentUser?.uid;
     final effectivePhone = phoneOverride ?? (profile['phone'] as String? ?? '');
 
-    if (uid != null && FirebaseBootstrap.isReady) {
+    // Company Farmer ka users/{uid} doc server pehle hi bana deta hai, isliye
+    // uske liye yahan dobara likhne ki zaroorat nahi.
+    if (uid != null && FirebaseBootstrap.isReady && role != 'Company Farmer') {
       await CompanyStore.instance.linkAuthUser(
         authUid: uid,
         companyId: companyId,
@@ -886,6 +921,17 @@ class AuthService {
       industry: profile['industry'] as String? ?? 'poultry',
       authEmail: profile['authEmail'] as String?,
     );
+
+    // Purane farmers ka missing phone-index chup-chaap bana do (sirf Owner,
+    // background mein — login ko rokta nahi, fail ho to bhi koi asar nahi).
+    if (role == 'Owner' && FirebaseBootstrap.isReady) {
+      CompanyStore.instance
+          .repairFarmerPhoneIndex(
+            companyId: companyId,
+            companyName: profile['companyName'] as String? ?? '',
+          )
+          .catchError((_) => 0);
+    }
   }
 
   Future<Map<String, dynamic>> _loadCompanyProfile(String companyId) async {
@@ -1056,7 +1102,10 @@ class AuthService {
       case 'network-request-failed':
         return 'Internet connection check karo';
       default:
-        return e.message ?? 'Authentication error (${e.code})';
+        debugPrint(
+          '[Auth] FirebaseAuthException code=${e.code} message=${e.message}',
+        );
+        return 'Login nahi ho paya (${e.code}): ${e.message ?? ''}';
     }
   }
 

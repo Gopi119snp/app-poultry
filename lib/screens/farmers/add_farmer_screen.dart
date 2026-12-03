@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'add_farmer_screen_step2.dart';
 import '../../widgets/permission_gate.dart';
+import '../../services/company_store.dart';
 
 class AddFarmerScreen extends StatefulWidget {
   const AddFarmerScreen({super.key});
@@ -31,6 +33,13 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
   String? _selectedRelation;
   String? _selectedState;
   bool _isLoadingPin = false;
+  bool _isChecking = false;
+
+  // Pehle se registered farmers — phone ka duplicate check typing ke waqt
+  // hi ho jaye (phone mein save hai, isliye turant, bina internet ke).
+  List<Map<String, dynamic>> _farmers = [];
+  String? _phoneError;
+  String? _dobError;
 
   final List<String> _relations = ['Father', 'Mother', 'Wife', 'Husband'];
 
@@ -73,6 +82,59 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
     super.initState();
     _pinController.addListener(_onPinChanged);
     _dobController.addListener(_onDobChanged);
+    _phoneController.addListener(_onPhoneChanged);
+    _loadFarmers();
+  }
+
+  Future<void> _loadFarmers() async {
+    try {
+      final list = await CompanyStore.instance.getJsonList('companyFarmers');
+      if (!mounted) return;
+      setState(() => _farmers = list);
+      _onPhoneChanged();
+    } catch (e) {
+      debugPrint('Farmer list load error: $e');
+    }
+  }
+
+  // Phone ka error: format + nakli number + duplicate. Poore 10 digit hote
+  // hi dikhata hai (tab tak chup — user ko type karte waqt tang nahi karta).
+  String? _phoneProblem(String p) {
+    if (p.length < 10) return null;
+    if (!_isValidPhone(p)) {
+      return 'Sahi 10 digit mobile number daalo — fake number nahi chalega';
+    }
+    final dup = _farmers.firstWhere(
+      (f) => (f['phone'] ?? '').toString().trim() == p,
+      orElse: () => {},
+    );
+    if (dup.isNotEmpty) {
+      return 'Ye number pehle se registered hai — ${dup['name']} ke naam se';
+    }
+    return null;
+  }
+
+  void _onPhoneChanged() {
+    final err = _phoneProblem(_phoneController.text.trim());
+    if (err != _phoneError && mounted) setState(() => _phoneError = err);
+  }
+
+  // DOB asli date honi chahiye (31/02, 45/13 jaisi nahi, aur future ki nahi).
+  String? _dobProblem(String dob) {
+    if (dob.length != 10) return null;
+    final d = int.tryParse(dob.substring(0, 2));
+    final m = int.tryParse(dob.substring(3, 5));
+    final y = int.tryParse(dob.substring(6, 10));
+    if (d == null || m == null || y == null) return 'Sahi date daalo';
+    if (m < 1 || m > 12 || d < 1) return 'Sahi date daalo — DD/MM/YYYY';
+    final date = DateTime(y, m, d);
+    if (date.day != d || date.month != m) {
+      return 'Ye date calendar mein nahi hai';
+    }
+    final now = DateTime.now();
+    if (date.isAfter(now)) return 'Date of Birth future ki nahi ho sakti';
+    if (y < 1900) return 'Sahi saal daalo';
+    return null;
   }
 
   void _onPinChanged() {
@@ -101,6 +163,8 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
         selection: TextSelection.collapsed(offset: formatted.length),
       );
     }
+    final err = _dobProblem(formatted);
+    if (err != _dobError && mounted) setState(() => _dobError = err);
   }
 
   // ✅ Phone validation — format + fake/nakli pattern reject karta hai.
@@ -122,6 +186,7 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
   void dispose() {
     _pinController.removeListener(_onPinChanged);
     _dobController.removeListener(_onDobChanged);
+    _phoneController.removeListener(_onPhoneChanged);
     _nameController.dispose();
     _dobController.dispose();
     _phoneController.dispose();
@@ -189,6 +254,12 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
       _showError('Date of Birth poori daalo — DD/MM/YYYY');
       return;
     }
+    final dobErr = _dobProblem(dob);
+    if (dobErr != null) {
+      setState(() => _dobError = dobErr);
+      _showError(dobErr);
+      return;
+    }
     if (_selectedRelation == null) {
       _showError('Relation type chuniye');
       return;
@@ -199,6 +270,21 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
     }
     if (!_isValidPhone(_phoneController.text.trim())) {
       _showError('Sahi phone number daalo — 10 digit, fake number nahi');
+      return;
+    }
+    // Aage jaane se pehle list taaza padho (doosre device/manager ne abhi
+    // koi farmer add kiya ho sakta hai) aur duplicate pakka rok do.
+    if (_isChecking) return;
+    _isChecking = true;
+    try {
+      await _loadFarmers();
+    } finally {
+      _isChecking = false;
+    }
+    final phoneErr = _phoneProblem(_phoneController.text.trim());
+    if (phoneErr != null) {
+      setState(() => _phoneError = phoneErr);
+      _showError(phoneErr);
       return;
     }
     if (_pinController.text.length != 6) {
@@ -314,6 +400,7 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
                         color: Colors.grey.shade400,
                         size: 20,
                       ),
+                      errorText: _dobError,
                       helperText: 'Sirf numbers daalo — / automatic aayega',
                       helperStyle: TextStyle(
                         color: Colors.grey.shade500,
@@ -408,6 +495,8 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
                   icon: Icons.phone_rounded,
                   keyboardType: TextInputType.phone,
                   maxLength: 10,
+                  digitsOnly: true,
+                  errorText: _phoneError,
                 ),
 
                 const SizedBox(height: 8),
@@ -423,6 +512,7 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
                   icon: Icons.pin_drop_rounded,
                   keyboardType: TextInputType.number,
                   maxLength: 6,
+                  digitsOnly: true,
                   suffix: _isLoadingPin
                       ? const SizedBox(
                           width: 16,
@@ -644,6 +734,8 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
     int? maxLength,
     bool enabled = true,
     Widget? suffix,
+    bool digitsOnly = false,
+    String? errorText,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -657,8 +749,12 @@ class _AddFarmerScreenState extends State<AddFarmerScreen> {
             keyboardType: keyboardType,
             maxLength: maxLength,
             enabled: enabled,
+            inputFormatters: digitsOnly
+                ? [FilteringTextInputFormatter.digitsOnly]
+                : null,
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
             decoration: InputDecoration(
+              errorText: errorText,
               hintText: hint,
               hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 13),
               prefixIcon: Icon(icon, color: Colors.grey.shade400, size: 20),

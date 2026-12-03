@@ -14,6 +14,49 @@ service cloud.firestore {
       return isSignedIn() && userCompanyId() == companyId;
     }
 
+    // 🔒 Subscription/trial fields — inhe SIRF server (Cloud Functions,
+    // Admin SDK — jo in rules ko bypass karte hain) badal sakta hai. Client
+    // (app ya koi bhi signed-in user) inki value nahi badal sakta, na hata
+    // sakta hai, na naya add kar sakta hai.
+    function sameValue(k) {
+      return request.resource.data.get(k, null) == resource.data.get(k, null);
+    }
+
+    function subscriptionFieldsUnchanged() {
+      return sameValue('subscriptionStatus')
+        && sameValue('trialExpiry')
+        && sameValue('subscriptionExpiry')
+        && sameValue('subscriptionStartDate')
+        && sameValue('subscribedFarmerSlots')
+        && sameValue('accountType')
+        && sameValue('scheduledPlan')
+        && sameValue('lastPaymentId')
+        && sameValue('lastPaymentAt')
+        && sameValue('expiryEmailSentAt')
+        && sameValue('refundedPaymentId')
+        && sameValue('refundedAt');
+    }
+
+    // Naya data/main banate waqt (company registration) purani app versions
+    // abhi bhi subscriptionStatus:'trial' + trialExpiry bhejti hain — unhe
+    // allow karte hain (server `initCompanyTrial` function trialExpiry ko
+    // turant overwrite kar deta hai). Baaki paid-plan fields create par bhi
+    // client nahi bhej sakta.
+    function validMainCreate() {
+      return !request.resource.data.keys().hasAny([
+          'subscriptionExpiry',
+          'subscriptionStartDate',
+          'scheduledPlan',
+          'lastPaymentId',
+          'lastPaymentAt',
+          'expiryEmailSentAt',
+          'refundedPaymentId',
+          'refundedAt'
+        ])
+        && (!('subscriptionStatus' in request.resource.data)
+            || request.resource.data.subscriptionStatus == 'trial');
+    }
+
     // Login routing — authenticated users read their lookup entry
     match /phone_lookup/{phone} {
       allow read: if isSignedIn();
@@ -32,6 +75,32 @@ service cloud.firestore {
         || (isSignedIn() && request.auth.uid == companyId);
 
       match /data/{docId} {
+        allow read: if belongsToCompany(companyId)
+          || (isSignedIn() && request.auth.uid == companyId);
+
+        allow create: if (belongsToCompany(companyId)
+          || (isSignedIn() && request.auth.uid == companyId))
+          && (docId != 'main' || validMainCreate());
+
+        allow update: if (belongsToCompany(companyId)
+          || (isSignedIn() && request.auth.uid == companyId))
+          && (docId != 'main' || subscriptionFieldsUnchanged());
+
+        allow delete: if belongsToCompany(companyId)
+          || (isSignedIn() && request.auth.uid == companyId);
+      }
+
+      // Farmer ka phone index — farmer add karte waqt app yahan likhti hai
+      // (registerFarmerPhoneIndex). Firestore rules neeche ki subcollections
+      // par apne aap lagu NAHI hote, isliye is ka alag rule zaroori hai.
+      match /farmerPhoneIndex/{phone} {
+        allow read, write: if belongsToCompany(companyId)
+          || (isSignedIn() && request.auth.uid == companyId);
+      }
+
+      // Staff (Office/Field Manager) membership — Owner manager add karte
+      // waqt yahan likhta hai (registerStaffMembership).
+      match /staff/{staffUid} {
         allow read, write: if belongsToCompany(companyId)
           || (isSignedIn() && request.auth.uid == companyId);
       }

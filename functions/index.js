@@ -1799,6 +1799,162 @@ function hashFarmerPin(pin) {
   return crypto.createHash("sha256").update(pin).digest("hex");
 }
 
+/**
+ * 🔒 FARMER PIN / DOB BRUTE-FORCE PROTECTION
+ * ============================================================================
+ * 4-digit PIN (10,000 combinations) ya DOB guess karke koi bhi kisi farmer
+ * ka account kholne ki koshish kar sakta tha — koi limit hi nahi thi. Ab
+ * har phone number ke liye galat tries (galat PIN YA galat DOB — dono
+ * milkar) farmer_pin_attempts/{phone} mein ginte hain. 5 galat tries ke
+ * baad us number ke liye 24 ghante ke liye PIN login/setup/reset lock ho
+ * jaata hai. Sahi login/PIN-set hone par counter reset ho jaata hai.
+ * (Client is collection ko kabhi touch nahi karta — default-deny rules.)
+ */
+const FARMER_PIN_MAX_FAILURES = 5;
+const FARMER_PIN_WINDOW_MS = 24 * 60 * 60 * 1000;
+const FARMER_PIN_LOCKOUT_MS = 24 * 60 * 60 * 1000;
+
+/** "23 ghante 10 minute" / "45 minute" jaisa readable time. */
+function formatLockRemaining(ms) {
+  const totalMin = Math.max(1, Math.ceil(ms / 60000));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h > 0 && m > 0) return `${h} ghante ${m} minute`;
+  if (h > 0) return `${h} ghante`;
+  return `${m} minute`;
+}
+
+function farmerAttemptsRef(phone) {
+  return admin.firestore().collection("farmer_pin_attempts").doc(phone);
+}
+
+async function assertFarmerPinNotLocked(phone) {
+  const snap = await farmerAttemptsRef(phone).get();
+  if (!snap.exists) return;
+  const d = snap.data();
+  if (d.lockedUntil && d.lockedUntil.toMillis() > Date.now()) {
+    throw new functions.https.HttpsError(
+      "resource-exhausted",
+      `Bahut zyada galat tries ho gaye — ${formatLockRemaining(
+        d.lockedUntil.toMillis() - Date.now()
+      )} baad dobara try karo.`
+    );
+  }
+}
+
+async function recordFarmerPinFailure(phone) {
+  const db = admin.firestore();
+  const ref = farmerAttemptsRef(phone);
+  const now = Date.now();
+  let result = { locked: false, attemptsLeft: FARMER_PIN_MAX_FAILURES, remainingMs: 0 };
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const d = snap.exists ? snap.data() : {};
+    const windowStartMs = d.windowStart ? d.windowStart.toMillis() : null;
+    const withinWindow = windowStartMs && now - windowStartMs < FARMER_PIN_WINDOW_MS;
+    const newCount = withinWindow ? (d.failCount || 0) + 1 : 1;
+
+    const update = {
+      failCount: newCount,
+      windowStart: withinWindow ? d.windowStart : admin.firestore.Timestamp.fromMillis(now),
+    };
+    if (newCount >= FARMER_PIN_MAX_FAILURES) {
+      update.lockedUntil = admin.firestore.Timestamp.fromMillis(now + FARMER_PIN_LOCKOUT_MS);
+      update.failCount = 0;
+      update.windowStart = admin.firestore.FieldValue.delete();
+      result = { locked: true, attemptsLeft: 0, remainingMs: FARMER_PIN_LOCKOUT_MS };
+    } else {
+      result = {
+        locked: false,
+        attemptsLeft: FARMER_PIN_MAX_FAILURES - newCount,
+        remainingMs: 0,
+      };
+    }
+    tx.set(ref, update, { merge: true });
+  });
+  return result;
+}
+
+/**
+ * Galat try ke baad client ko dikhne wala message — "N baar bacha hai", aur
+ * 2 ya kam bacha ho to chetavni. `kind`: "pin" ya "dob".
+ */
+function farmerFailError(res, kind) {
+  if (res.locked) {
+    return new functions.https.HttpsError(
+      "resource-exhausted",
+      `Bahut zyada galat tries ho gaye — ${formatLockRemaining(res.remainingMs)} baad dobara try karo.`
+    );
+  }
+  const n = res.attemptsLeft;
+  const base = kind === "pin" ? "PIN galat hai" : "Date of Birth match nahi hui";
+  let msg = `${base} — ${n} baar bacha hai.`;
+  if (n <= 2) {
+    msg +=
+      kind === "pin"
+        ? ` Agar ${n} baar aur galat PIN daloge to 24 ghante ke liye lock lag jayega. "PIN bhool gaye?" se naya PIN bana lo.`
+        : ` Agar ${n} baar aur galat daloge to 24 ghante ke liye lock lag jayega.`;
+  }
+  return new functions.https.HttpsError("permission-denied", msg);
+}
+
+async function resetFarmerPinAttempts(phone) {
+  await farmerAttemptsRef(phone).delete();
+}
+
+/** Phone se farmer + uska company data/main load karta hai (ya not-found). */
+async function loadCompanyFarmer(db, phone) {
+  const companyId = await findFarmerCompanyId(db, phone);
+  if (!companyId) {
+    throw new functions.https.HttpsError("not-found", "Yeh number register nahi hai.");
+  }
+  const mainRef = db.collection("companies").doc(companyId).collection("data").doc("main");
+  const mainSnap = await mainRef.get();
+  let farmers = [];
+  try {
+    farmers = JSON.parse((mainSnap.data() || {}).companyFarmers || "[]");
+  } catch (_) {}
+  const idx = farmers.findIndex((f) => f.phone === phone);
+  if (idx === -1) {
+    throw new functions.https.HttpsError("not-found", "Yeh number register nahi hai.");
+  }
+  return { companyId, mainRef, farmers, idx };
+}
+
+/** Farmer ke liye Firebase custom token + login response banata hai. */
+async function issueFarmerSession(db, { companyId, phone, farmer }) {
+  // Company profile padhna aur farmer ka auth user taiyaar karna ek saath —
+  // dono ek-doosre par nirbhar nahi, isliye ek ke baad ek karne se time barbaad hota tha.
+  const [companyProfileSnap, uid] = await Promise.all([
+    db.collection("companies").doc(companyId).get(),
+    ensureFarmerAuthUser({ companyId, phone, displayName: farmer.name }),
+  ]);
+  const companyProfile = companyProfileSnap.exists ? companyProfileSnap.data() : {};
+  const customToken = await admin.auth().createCustomToken(uid, {
+    companyId,
+    role: "Company Farmer",
+  });
+
+  return {
+    success: true,
+    customToken,
+    companyId,
+    farmerName: farmer.name || "",
+    ownerName: companyProfile.ownerName || "",
+    companyName: companyProfile.companyName || "",
+  };
+}
+
+/** Andar ki asli error client ko nahi bhejte — sirf server log mein jaati hai. */
+function toSafeFarmerError(err, tag) {
+  if (err instanceof functions.https.HttpsError) return err;
+  console.error(`[${tag}] failed:`, err);
+  return new functions.https.HttpsError(
+    "unknown",
+    "Kuch gadbad ho gayi — thodi der baad dobara try karo."
+  );
+}
+
 async function ensureFarmerAuthUser({ companyId, phone, displayName }) {
   const uid = `farmer_${companyId}_${phone}`;
   try {
@@ -1831,7 +1987,6 @@ async function findFarmerCompanyId(db, phone) {
 
 exports.checkCompanyFarmerPin = functions.https.onCall(async (data) => {
   const phone = ((data && data.phone) || "").toString().replace(/\D/g, "").slice(-10);
-  console.log("[checkCompanyFarmerPin] incoming phone:", phone);
 
   if (phone.length !== 10) {
     throw new functions.https.HttpsError("invalid-argument", "Sahi phone number chahiye.");
@@ -1839,7 +1994,6 @@ exports.checkCompanyFarmerPin = functions.https.onCall(async (data) => {
 
   const db = admin.firestore();
   const companyId = await findFarmerCompanyId(db, phone);
-  console.log("[checkCompanyFarmerPin] found companyId:", companyId);
 
   if (!companyId) return { exists: false };
 
@@ -1853,10 +2007,8 @@ exports.checkCompanyFarmerPin = functions.https.onCall(async (data) => {
     console.log("[checkCompanyFarmerPin] JSON parse failed:", e.message);
   }
   console.log("[checkCompanyFarmerPin] farmers count:", farmers.length);
-  console.log("[checkCompanyFarmerPin] farmers phones:", farmers.map((f) => f.phone));
 
   const farmer = farmers.find((f) => f.phone === phone);
-  console.log("[checkCompanyFarmerPin] matched farmer:", farmer ? farmer.name : "NONE");
 
   if (!farmer) return { exists: false };
 
@@ -1869,10 +2021,9 @@ exports.checkCompanyFarmerPin = functions.https.onCall(async (data) => {
 });
 
 /**
- * 🐞 DEBUG BUILD — inme try...catch add kiya gaya hai jo asli crash
- * error ko HttpsError("unknown", ...) ke through screen/console par
- * bhej dega. Isse pata chal jayega backend mein exact kya fail ho raha
- * hai (jaise field name galat, ya kuch aur).
+ * setupCompanyFarmerPin — farmer pehli baar DOB se verify karke apna PIN set
+ * karta hai. 🔒 Ab: galat DOB par asli DOB error mein nahi dikhti, aur
+ * galat tries limited hain (upar dekho).
  */
 exports.setupCompanyFarmerPin = functions.https.onCall(async (data) => {
   try {
@@ -1880,108 +2031,65 @@ exports.setupCompanyFarmerPin = functions.https.onCall(async (data) => {
     const dob = ((data && data.dob) || "").toString().trim();
     const pin = ((data && data.pin) || "").toString().trim();
 
-    if (phone.length !== 10 || pin.length !== 4) {
+    if (phone.length !== 10 || !/^\d{4}$/.test(pin)) {
       throw new functions.https.HttpsError("invalid-argument", "Phone aur 4-digit PIN chahiye.");
     }
 
+    await assertFarmerPinNotLocked(phone);
+
     const db = admin.firestore();
-    const companyId = await findFarmerCompanyId(db, phone);
-    if (!companyId) {
-      throw new functions.https.HttpsError("not-found", "Yeh number register nahi hai.");
-    }
-
-    const mainRef = db.collection("companies").doc(companyId).collection("data").doc("main");
-    const mainSnap = await mainRef.get();
-    let farmers = [];
-    try {
-      farmers = JSON.parse((mainSnap.data() || {}).companyFarmers || "[]");
-    } catch (_) {}
-
-    const idx = farmers.findIndex((f) => f.phone === phone);
-    if (idx === -1) {
-      throw new functions.https.HttpsError("not-found", "Yeh number register nahi hai.");
-    }
+    const { companyId, mainRef, farmers, idx } = await loadCompanyFarmer(db, phone);
 
     const storedDob = (farmers[idx].dob || "").toString().trim();
     if (!storedDob || storedDob !== dob) {
-      throw new functions.https.HttpsError(
-        "permission-denied",
-        "Date of Birth match nahi hui. (Aapne daala: " + dob + ", Record mein hai: " + storedDob + ")"
-      );
+      throw farmerFailError(await recordFarmerPinFailure(phone), "dob");
     }
 
     farmers[idx].loginPinHash = hashFarmerPin(pin);
     await mainRef.set({ companyFarmers: JSON.stringify(farmers) }, { merge: true });
+    await resetFarmerPinAttempts(phone);
 
-    const companyProfileSnap = await db.collection("companies").doc(companyId).get();
-    const companyProfile = companyProfileSnap.exists ? companyProfileSnap.data() : {};
-
-    const uid = await ensureFarmerAuthUser({ companyId, phone, displayName: farmers[idx].name });
-    const customToken = await admin.auth().createCustomToken(uid, { companyId, role: "Company Farmer" });
-
-    return {
-      success: true,
-      customToken,
-      companyId,
-      farmerName: farmers[idx].name || "",
-      ownerName: companyProfile.ownerName || "",
-      companyName: companyProfile.companyName || "",
-    };
+    return await issueFarmerSession(db, { companyId, phone, farmer: farmers[idx] });
   } catch (err) {
-    console.error("Crash details:", err);
-    if (err instanceof functions.https.HttpsError) throw err;
-    // NAYA: Ye line backend crash ka asli karan aapke phone screen par bhejegiya!
-    throw new functions.https.HttpsError("unknown", "Asli Error: " + err.message);
+    throw toSafeFarmerError(err, "setupCompanyFarmerPin");
   }
 });
 
-exports.loginCompanyFarmerWithPin = functions.https.onCall(async (data) => {
+// minInstances: 1 — ek instance hamesha garam rehta hai, isliye farmer ke login
+// par "cold start" (pehli call par 3-6 second ki der) nahi hoti. Isse chhota
+// sa monthly kharcha aata hai; agar nahi chahiye to `runWith(...)` hata kar
+// seedha `functions.https.onCall` likh do.
+exports.loginCompanyFarmerWithPin = functions
+  .runWith({ minInstances: 1 })
+  .https.onCall(async (data) => {
   try {
     const phone = ((data && data.phone) || "").toString().replace(/\D/g, "").slice(-10);
     const pin = ((data && data.pin) || "").toString().trim();
 
-    if (phone.length !== 10 || pin.length !== 4) {
+    if (phone.length !== 10 || !/^\d{4}$/.test(pin)) {
       throw new functions.https.HttpsError("invalid-argument", "Phone aur 4-digit PIN chahiye.");
     }
 
+    // Lock check aur farmer ki company/data load ek saath (pehle ek ke baad ek).
     const db = admin.firestore();
-    const companyId = await findFarmerCompanyId(db, phone);
-    if (!companyId) {
-      throw new functions.https.HttpsError("not-found", "Yeh number register nahi hai.");
-    }
-
-    const mainRef = db.collection("companies").doc(companyId).collection("data").doc("main");
-    const mainSnap = await mainRef.get();
-    let farmers = [];
-    try {
-      farmers = JSON.parse((mainSnap.data() || {}).companyFarmers || "[]");
-    } catch (_) {}
-    const farmer = farmers.find((f) => f.phone === phone);
-    if (!farmer) {
-      throw new functions.https.HttpsError("not-found", "Yeh number register nahi hai.");
-    }
+    const [, loaded] = await Promise.all([
+      assertFarmerPinNotLocked(phone),
+      loadCompanyFarmer(db, phone),
+    ]);
+    const { companyId, farmers, idx } = loaded;
+    const farmer = farmers[idx];
 
     if (!farmer.loginPinHash || farmer.loginPinHash !== hashFarmerPin(pin)) {
-      throw new functions.https.HttpsError("permission-denied", "PIN galat hai.");
+      throw farmerFailError(await recordFarmerPinFailure(phone), "pin");
     }
 
-    const companyProfileSnap = await db.collection("companies").doc(companyId).get();
-    const companyProfile = companyProfileSnap.exists ? companyProfileSnap.data() : {};
-
-    const uid = await ensureFarmerAuthUser({ companyId, phone, displayName: farmer.name });
-    const customToken = await admin.auth().createCustomToken(uid, { companyId, role: "Company Farmer" });
-
-    return {
-      success: true,
-      customToken,
-      companyId,
-      farmerName: farmer.name || "",
-      ownerName: companyProfile.ownerName || "",
-      companyName: companyProfile.companyName || "",
-    };
+    const [, session] = await Promise.all([
+      resetFarmerPinAttempts(phone),
+      issueFarmerSession(db, { companyId, phone, farmer }),
+    ]);
+    return session;
   } catch (err) {
-    if (err instanceof functions.https.HttpsError) throw err;
-    throw new functions.https.HttpsError("unknown", "Asli Error: " + err.message);
+    throw toSafeFarmerError(err, "loginCompanyFarmerWithPin");
   }
 });
 
@@ -1991,54 +2099,81 @@ exports.resetCompanyFarmerPinWithDob = functions.https.onCall(async (data) => {
     const dob = ((data && data.dob) || "").toString().trim();
     const newPin = ((data && data.newPin) || "").toString().trim();
 
-    if (phone.length !== 10 || newPin.length !== 4) {
+    if (phone.length !== 10 || !/^\d{4}$/.test(newPin)) {
       throw new functions.https.HttpsError("invalid-argument", "Phone aur naya 4-digit PIN chahiye.");
     }
 
-    const db = admin.firestore();
-    const companyId = await findFarmerCompanyId(db, phone);
-    if (!companyId) {
-      throw new functions.https.HttpsError("not-found", "Yeh number register nahi hai.");
-    }
+    await assertFarmerPinNotLocked(phone);
 
-    const mainRef = db.collection("companies").doc(companyId).collection("data").doc("main");
-    const mainSnap = await mainRef.get();
-    let farmers = [];
-    try {
-      farmers = JSON.parse((mainSnap.data() || {}).companyFarmers || "[]");
-    } catch (_) {}
-    const idx = farmers.findIndex((f) => f.phone === phone);
-    if (idx === -1) {
-      throw new functions.https.HttpsError("not-found", "Yeh number register nahi hai.");
-    }
+    const db = admin.firestore();
+    const { companyId, mainRef, farmers, idx } = await loadCompanyFarmer(db, phone);
 
     const storedDob = (farmers[idx].dob || "").toString().trim();
     if (!storedDob || storedDob !== dob) {
-      throw new functions.https.HttpsError(
-        "permission-denied",
-        "Date of Birth match nahi hui. (Aapne daala: " + dob + ", Record mein hai: " + storedDob + ")"
-      );
+      throw farmerFailError(await recordFarmerPinFailure(phone), "dob");
     }
 
     farmers[idx].loginPinHash = hashFarmerPin(newPin);
     await mainRef.set({ companyFarmers: JSON.stringify(farmers) }, { merge: true });
+    await resetFarmerPinAttempts(phone);
 
-    const companyProfileSnap = await db.collection("companies").doc(companyId).get();
-    const companyProfile = companyProfileSnap.exists ? companyProfileSnap.data() : {};
-
-    const uid = await ensureFarmerAuthUser({ companyId, phone, displayName: farmers[idx].name });
-    const customToken = await admin.auth().createCustomToken(uid, { companyId, role: "Company Farmer" });
-
-    return {
-      success: true,
-      customToken,
-      companyId,
-      farmerName: farmers[idx].name || "",
-      ownerName: companyProfile.ownerName || "",
-      companyName: companyProfile.companyName || "",
-    };
+    return await issueFarmerSession(db, { companyId, phone, farmer: farmers[idx] });
   } catch (err) {
-    if (err instanceof functions.https.HttpsError) throw err;
-    throw new functions.https.HttpsError("unknown", "Asli Error: " + err.message);
+    throw toSafeFarmerError(err, "resetCompanyFarmerPinWithDob");
   }
 });
+
+/**
+ * ============================================================================
+ * initCompanyTrial — 🔒 NAYA (server-side free trial)
+ * ============================================================================
+ * Pehle naye company ka 7-din ka trial CLIENT (app) device ki clock se
+ * banata tha ('trialExpiry'), jise koi bhi badal sakta tha. Ab jaise hi
+ * companies/{companyId}/data/main document pehli baar bane, ye function
+ * SERVER ki taraf se 'subscriptionStatus' aur 'trialExpiry' set karta hai.
+ *
+ * Trial ki shuruaat company profile ke 'createdAt' (server timestamp) se
+ * ginte hain — isliye data/main delete karke dobara banane se naya trial
+ * nahi milta. Format purane jaisa hi ISO8601 string hai, taaki
+ * checkExpiredSubscriptions aur app ka isAccountActive() bina badlaav ke
+ * chalte rahein.
+ *
+ * Jo company already paid ('active' + subscriptionExpiry) hai, use ye
+ * function chhedta nahi.
+ */
+const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+
+exports.initCompanyTrial = functions.firestore
+  .document("companies/{companyId}/data/main")
+  .onCreate(async (snap, context) => {
+    const companyId = context.params.companyId;
+    const d = snap.data() || {};
+
+    if (d.subscriptionStatus === "active" && d.subscriptionExpiry) {
+      return null;
+    }
+
+    let startMs = Date.now();
+    try {
+      const profileSnap = await admin
+        .firestore()
+        .collection("companies")
+        .doc(companyId)
+        .get();
+      const createdAt = profileSnap.exists ? profileSnap.data().createdAt : null;
+      if (createdAt && typeof createdAt.toMillis === "function") {
+        startMs = createdAt.toMillis();
+      }
+    } catch (err) {
+      console.error("[initCompanyTrial] profile read failed, using now():", err);
+    }
+
+    const trialExpiry = new Date(startMs + TRIAL_DURATION_MS).toISOString();
+
+    await snap.ref.set(
+      { subscriptionStatus: "trial", trialExpiry },
+      { merge: true }
+    );
+    console.log(`[initCompanyTrial] company ${companyId}: trial until ${trialExpiry}`);
+    return null;
+  });

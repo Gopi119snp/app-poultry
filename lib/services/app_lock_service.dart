@@ -9,6 +9,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'session_service.dart';
 import '../screens/auth/app_lock_setup_screen.dart';
 
+/// PIN try ka natija (AppLockService.attemptPin se).
+class PinAttemptResult {
+  final bool success;
+  final bool locked; // true => PIN entry lockout mein hai
+  final int attemptsLeft; // galat hone par kitni tries bachi
+  final int remainingMs; // locked ho to kitna time baaki
+  const PinAttemptResult._(
+    this.success,
+    this.locked,
+    this.attemptsLeft,
+    this.remainingMs,
+  );
+  const PinAttemptResult.ok() : this._(true, false, 0, 0);
+  const PinAttemptResult.wrong(int left) : this._(false, false, left, 0);
+  const PinAttemptResult.lockedOut(int ms) : this._(false, true, 0, ms);
+}
+
 /// ============================================================================
 /// AppLockService — Device-level App Lock (Face/Fingerprint ya PIN)
 /// ============================================================================
@@ -30,6 +47,18 @@ class AppLockService {
   static const _kBiometricEnabled = 'app_lock_biometric_enabled';
   static const _kSetupDone = 'app_lock_setup_done';
   static const _kGraceSeconds = 'app_lock_grace_seconds';
+
+  // 🔒 Galat PIN lockout — counter aur lock-time dono SharedPreferences mein
+  // hain, isliye app band/khol karne par bhi lockout bana rehta hai.
+  static const _kFailCount = 'app_lock_fail_count';
+  static const _kLockedUntilMs = 'app_lock_locked_until_ms';
+  static const _kLockStartedMs = 'app_lock_lock_started_ms';
+
+  /// Itni galat PIN tries ke baad PIN entry lock ho jaati hai.
+  static const int maxPinAttempts = 5;
+
+  /// Lockout kitni der ka hai — 24 ghante.
+  static const Duration pinLockoutDuration = Duration(hours: 24);
 
   /// Default grace period — app itni der (seconds) tak background mein rahe
   /// to wapas aane par PIN NAHI maangta. 5 minute.
@@ -105,12 +134,78 @@ class AppLockService {
   /// "PIN bhool gaye?" flow ke liye — purana PIN, biometric preference aur
   /// setup flag hata deta hai, taaki dobara login ke baad app naya App Lock
   /// PIN set karwaye (routeAfterAuth() setupDone=false dekhkar Setup Screen
-  /// dikhata hai).
+  /// dikhata hai). Galat-PIN lockout bhi saaf ho jaata hai (naya PIN, nayi
+  /// shuruaat).
   Future<void> resetPin() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kPinHash);
     await prefs.remove(_kBiometricEnabled);
     await prefs.remove(_kSetupDone);
+    await _clearLockoutState(prefs);
+  }
+
+  // ── Galat-PIN lockout ───────────────────────────────────────────────────
+
+  Future<void> _clearLockoutState(SharedPreferences prefs) async {
+    await prefs.remove(_kFailCount);
+    await prefs.remove(_kLockedUntilMs);
+    await prefs.remove(_kLockStartedMs);
+  }
+
+  /// PIN lockout mein hai to kitne millisecond baaki hain (0 = lock nahi).
+  /// Lock ki meaad poori ho chuki ho to state saaf karke 0 deta hai (phir se
+  /// 5 nayi tries milti hain).
+  Future<int> lockoutRemainingMs() async {
+    final prefs = await SharedPreferences.getInstance();
+    final until = prefs.getInt(_kLockedUntilMs);
+    if (until == null) return 0;
+    final started = prefs.getInt(_kLockStartedMs) ?? 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    // Agar device ki clock lock shuru hone ke samay se bhi PEECHE kar di gayi
+    // to ise "abhi shuru hua" maanna — clock peeche karke lock tod nahi sakte.
+    final effectiveNow = now < started ? started : now;
+    final remaining = until - effectiveNow;
+    if (remaining <= 0) {
+      await _clearLockoutState(prefs);
+      return 0;
+    }
+    return remaining;
+  }
+
+  /// Abhi kitni tries bachi hain (5 = koi galat try nahi hui). Lock ho to 0.
+  Future<int> attemptsLeft() async {
+    if (await lockoutRemainingMs() > 0) return 0;
+    final prefs = await SharedPreferences.getInstance();
+    final used = prefs.getInt(_kFailCount) ?? 0;
+    final left = maxPinAttempts - used;
+    return left < 0 ? 0 : left;
+  }
+
+  /// PIN check karta hai aur galat tries ginta hai. 5 galat tries ke baad
+  /// 24 ghante ke liye PIN entry lock. Lock ke dauran PIN check hi nahi hota
+  /// (sahi PIN daalne par bhi nahi).
+  Future<PinAttemptResult> attemptPin(String pin) async {
+    final remaining = await lockoutRemainingMs();
+    if (remaining > 0) return PinAttemptResult.lockedOut(remaining);
+
+    final ok = await verifyPin(pin);
+    final prefs = await SharedPreferences.getInstance();
+    if (ok) {
+      await _clearLockoutState(prefs);
+      return const PinAttemptResult.ok();
+    }
+
+    final count = (prefs.getInt(_kFailCount) ?? 0) + 1;
+    if (count >= maxPinAttempts) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final ms = pinLockoutDuration.inMilliseconds;
+      await prefs.setInt(_kLockStartedMs, now);
+      await prefs.setInt(_kLockedUntilMs, now + ms);
+      await prefs.remove(_kFailCount);
+      return PinAttemptResult.lockedOut(ms);
+    }
+    await prefs.setInt(_kFailCount, count);
+    return PinAttemptResult.wrong(maxPinAttempts - count);
   }
 
   // ── Grace period (kitni der baad lock lage) ─────────────────────────────
@@ -175,8 +270,10 @@ class AppLockService {
     try {
       final result = await _localAuth.authenticate(
         localizedReason: 'App unlock karne ke liye verify karein',
-        options: const AuthenticationOptions(
-          biometricOnly: true,
+        options: AuthenticationOptions(
+          // Windows 'biometricOnly' support nahi karta (exception deta hai)
+          biometricOnly:
+              !kIsWeb && defaultTargetPlatform != TargetPlatform.windows,
           stickyAuth: true,
           useErrorDialogs: true,
         ),
@@ -274,6 +371,9 @@ class AppLockService {
   void unlock() {
     debugPrint('[AppLockService] unlock() called — isLocked -> false');
     isLocked.value = false;
+    // Sahi PIN / biometric se unlock hua — galat-PIN counter aur lockout
+    // dono saaf (biometric ka matlab asli device-owner hai).
+    SharedPreferences.getInstance().then(_clearLockoutState);
   }
 
   /// Login/Register success ke baad ye call karo — agar PIN setup nahi

@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import 'cloud_functions_client.dart';
+import 'login_attempt_guard.dart';
 
 /// ============================================================================
 /// OtpService — Real Firebase Phone Auth (SMS OTP) wrapper
@@ -145,7 +146,12 @@ class OtpService {
         'resetToken': resetToken,
         'newPassword': newPassword,
       });
-      if (data is Map && data['success'] == true) return null;
+      if (data is Map && data['success'] == true) {
+        // 🔒 Naya password ban gaya — galat-password login lock (agar laga
+        // tha) saaf, taaki turant login ho sake.
+        await LoginAttemptGuard.clearAll();
+        return null;
+      }
       return 'Password reset fail ho gaya';
     } on FirebaseFunctionsException catch (e) {
       return e.message ?? 'Password reset error (${e.code})';

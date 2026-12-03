@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
@@ -28,6 +30,16 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
   final _ifscController = TextEditingController();
 
   bool _isLoading = false;
+
+  // Pehle se registered farmers — Aadhaar/Account ka duplicate type karte hi
+  // pakad liya jaye (final button par nahi).
+  List<Map<String, dynamic>> _farmers = [];
+  String? _aadhaarError;
+  String? _panError;
+  String? _accountError;
+  String? _confirmError;
+  String? _ifscError;
+
   File? _farmerPhotoFile;
   File? _signaturePhotoFile;
   final ImagePicker _picker = ImagePicker();
@@ -36,6 +48,95 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
   void initState() {
     super.initState();
     _aadhaarController.addListener(_formatAadhaar);
+    for (final c in [
+      _aadhaarController,
+      _panController,
+      _accountNumberController,
+      _confirmAccountController,
+      _ifscController,
+    ]) {
+      c.addListener(_refreshErrors);
+    }
+    _loadFarmers();
+  }
+
+  Future<void> _loadFarmers() async {
+    try {
+      final list = await CompanyStore.instance.getJsonList('companyFarmers');
+      if (!mounted) return;
+      _farmers = list;
+      _refreshErrors();
+    } catch (e) {
+      debugPrint('Farmer list load error: $e');
+    }
+  }
+
+  Map<String, dynamic> _findFarmer(String key, String value) {
+    return _farmers.firstWhere(
+      (f) => (f[key] ?? '').toString().trim() == value,
+      orElse: () => {},
+    );
+  }
+
+  // Har field ka error ek hi jagah — typing ke waqt bhi aur submit par bhi
+  // yahi chalta hai. Field adhoora ho to chup rehta hai.
+  void _refreshErrors() {
+    final aadhaar = _aadhaarController.text.replaceAll(' ', '').trim();
+    String? aadhaarErr;
+    if (aadhaar.length == 12) {
+      final dup = _findFarmer('aadhaar', aadhaar);
+      if (dup.isNotEmpty) {
+        aadhaarErr =
+            'Ye Aadhaar pehle se registered hai — ${dup['name']} ke naam se';
+      }
+    }
+
+    final pan = _panController.text.trim().toUpperCase();
+    String? panErr;
+    if (pan.length == 10 &&
+        !RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]{1}$').hasMatch(pan)) {
+      panErr = 'PAN ka format galat hai — e.g. ABCDE1234F';
+    }
+
+    final acc = _accountNumberController.text.trim();
+    String? accErr;
+    if (acc.length >= 9) {
+      final dup = _findFarmer('accountNumber', acc);
+      if (dup.isNotEmpty) {
+        accErr =
+            'Ye account number pehle se registered hai — ${dup['name']} ke naam se';
+      }
+    }
+
+    final conf = _confirmAccountController.text.trim();
+    String? confErr;
+    if (conf.isNotEmpty &&
+        (conf.length > acc.length || !acc.startsWith(conf))) {
+      confErr = 'Account number match nahi kar raha';
+    } else if (conf.length == acc.length && conf.isNotEmpty && conf != acc) {
+      confErr = 'Account number match nahi kar raha';
+    }
+
+    final ifsc = _ifscController.text.trim().toUpperCase();
+    String? ifscErr;
+    if (ifsc.length == 11 && !RegExp(r'^[A-Z]{4}[A-Z0-9]{7}$').hasMatch(ifsc)) {
+      ifscErr = 'IFSC galat hai — e.g. SBIN0001234';
+    }
+
+    if (!mounted) return;
+    if (aadhaarErr != _aadhaarError ||
+        panErr != _panError ||
+        accErr != _accountError ||
+        confErr != _confirmError ||
+        ifscErr != _ifscError) {
+      setState(() {
+        _aadhaarError = aadhaarErr;
+        _panError = panErr;
+        _accountError = accErr;
+        _confirmError = confErr;
+        _ifscError = ifscErr;
+      });
+    }
   }
 
   void _formatAadhaar() {
@@ -57,6 +158,15 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
   @override
   void dispose() {
     _aadhaarController.removeListener(_formatAadhaar);
+    for (final c in [
+      _aadhaarController,
+      _panController,
+      _accountNumberController,
+      _confirmAccountController,
+      _ifscController,
+    ]) {
+      c.removeListener(_refreshErrors);
+    }
     _aadhaarController.dispose();
     _panController.dispose();
     _bankNameController.dispose();
@@ -193,52 +303,51 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
       return;
     }
 
+    // Live errors ab bhi baaki hain to (duplicate Aadhaar/account/PAN) rok do
+    // — message pehle se field ke neeche dikh raha hai.
+    final liveErr =
+        _aadhaarError ??
+        _panError ??
+        _accountError ??
+        _confirmError ??
+        _ifscError;
+    if (liveErr != null) {
+      _showError(liveErr);
+      return;
+    }
+
     setState(() => _isLoading = true);
 
-    List<Map<String, dynamic>> farmers = await CompanyStore.instance
-        .getJsonList('companyFarmers');
+    // Taaza list (phone ki memory se — turant) aur ek aakhri duplicate check,
+    // taaki beech mein kisi aur ne wahi data add kiya ho to bhi pakda jaye.
+    final farmers = await CompanyStore.instance.getJsonList('companyFarmers');
+    _farmers = farmers;
 
-    // ── DUPLICATE CHECK ────────────────────────
     final phone = widget.step1Data['phone'];
-
-    final duplicatePhone = farmers.firstWhere(
-      (f) => f['phone'] == phone,
-      orElse: () => {},
-    );
-    if (duplicatePhone.isNotEmpty) {
-      setState(() => _isLoading = false);
-      _showError(
-        'Yeh phone number pehle se registered hai — ${duplicatePhone['name']} ke naam se',
-      );
-      return;
-    }
-
-    final duplicateAadhaar = farmers.firstWhere(
-      (f) => f['aadhaar'] == aadhaar,
-      orElse: () => {},
-    );
-    if (duplicateAadhaar.isNotEmpty) {
-      setState(() => _isLoading = false);
-      _showError(
-        'Yeh Aadhaar number pehle se registered hai — ${duplicateAadhaar['name']} ke naam se',
-      );
-      return;
-    }
-
     final accountNumber = _accountNumberController.text.trim();
-    final duplicateAccount = farmers.firstWhere(
-      (f) => f['accountNumber'] == accountNumber,
-      orElse: () => {},
-    );
-    if (duplicateAccount.isNotEmpty) {
+
+    String? clash;
+    final dp = _findFarmer('phone', (phone ?? '').toString().trim());
+    if (dp.isNotEmpty) {
+      clash =
+          'Ye phone number pehle se registered hai — ${dp['name']} ke naam se';
+    }
+    final da = _findFarmer('aadhaar', aadhaar);
+    if (clash == null && da.isNotEmpty) {
+      clash = 'Ye Aadhaar pehle se registered hai — ${da['name']} ke naam se';
+    }
+    final dc = _findFarmer('accountNumber', accountNumber);
+    if (clash == null && dc.isNotEmpty) {
+      clash =
+          'Ye account number pehle se registered hai — ${dc['name']} ke naam se';
+    }
+    if (clash != null) {
       setState(() => _isLoading = false);
-      _showError(
-        'Yeh account number pehle se registered hai — ${duplicateAccount['name']} ke naam se',
-      );
+      _refreshErrors();
+      _showError(clash);
       return;
     }
 
-    // NAYA: Farmer ka readable unique ID generate karo
     final farmerName = (widget.step1Data['name'] ?? '').toString();
     final farmerUniqueId = await _generateFarmerUniqueId(
       farmerName: farmerName,
@@ -262,7 +371,53 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
     };
 
     farmers.add(farmerData);
-    await CompanyStore.instance.saveJsonList('companyFarmers', farmers);
+
+    // Farmer list aur phone index dono cloud par EK SAATH jaate hain (pehle
+    // ek ke baad ek jaate the, isliye dugna time lagta tha). Farmer phone mein
+    // pehle hi save ho jata hai; cloud mein dikkat ho to farmer gum nahi hota,
+    // bas sync ka warning dikhta hai.
+    String? syncProblem;
+    String? authUidForDebug;
+    String? companyIdForDebug;
+    try {
+      final companyId = await SessionService.companyId;
+      final companyName = await SessionService.companyName ?? '';
+
+      authUidForDebug = FirebaseAuth.instance.currentUser?.uid;
+      companyIdForDebug = companyId;
+
+      final results = await Future.wait<Object?>([
+        CompanyStore.instance
+            .saveJsonList('companyFarmers', farmers)
+            .then<Object?>((_) => null)
+            .catchError((Object e) => e),
+        (companyId == null || companyId.isEmpty)
+            ? Future<Object?>.value('Company ID nahi mila')
+            : CompanyStore.instance
+                  .registerFarmerPhoneIndex(
+                    companyId: companyId,
+                    phone: phone.toString(),
+                    farmerId: farmerData['id'].toString(),
+                    farmerName: farmerName,
+                    companyName: companyName,
+                  )
+                  .then<Object?>((_) => null)
+                  .catchError((Object e) => e),
+      ]);
+      if (results[0] != null) {
+        debugPrint('❌ farmer list cloud sync failed: ${results[0]}');
+        syncProblem =
+            'Farmer phone mein save ho gaya, cloud sync baad mein hoga.\nKaaran: ${results[0]}';
+      }
+      if (results[1] != null) {
+        debugPrint('❌ registerFarmerPhoneIndex failed: ${results[1]}');
+        syncProblem =
+            'Farmer save ho gaya, par uska login-index ban nahi paya.\nKaaran: ${results[1]}\n(company=$companyIdForDebug, uid=$authUidForDebug)';
+      }
+    } catch (e) {
+      debugPrint('❌ save error: $e');
+      syncProblem = 'Farmer save ho gaya, par cloud sync mein dikkat aayi.';
+    }
 
     ActivityLogger.log(
       actionType: 'ADD',
@@ -271,48 +426,30 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
           'Naya farmer "$farmerName" system mein register kiya gaya (ID: $farmerUniqueId).',
     );
 
-    // 🔥 MAIN FIX: Index creation with explicit error checking
-    try {
-      final companyId = await SessionService.companyId;
-      if (companyId == null || companyId.isEmpty) {
-        _showError('Company ID nahi mila! Index create nahi ho saka.');
-        setState(() => _isLoading = false);
-        return;
-      }
-
-      final companyName = await SessionService.companyName ?? '';
-      await CompanyStore.instance.registerFarmerPhoneIndex(
-        companyId: companyId,
-        phone: phone.toString(),
-        farmerId: farmerData['id'].toString(),
-        farmerName: farmerName,
-        companyName: companyName,
-      );
-
-      debugPrint('✅ Farmer index successfully created for: $phone');
-    } catch (e) {
-      debugPrint('❌ registerFarmerPhoneIndex failed: $e');
-      setState(() => _isLoading = false);
-      // Ab koi bhi problem hogi toh ye aapko saaf-saaf error dikhayega!
-      _showError('Backend Index Error: $e');
-      return;
-    }
-
     if (!mounted) return;
     setState(() => _isLoading = false);
 
-    Get.snackbar(
-      '✅ Farmer Registered!',
-      '$farmerName ka profile ban gaya! ID: $farmerUniqueId',
-      backgroundColor: primaryGreen,
-      colorText: Colors.white,
-      snackPosition: SnackPosition.BOTTOM,
-      duration: const Duration(seconds: 2),
-      margin: const EdgeInsets.all(15),
-    );
-
-    await Future.delayed(const Duration(milliseconds: 600));
-    if (!mounted) return;
+    if (syncProblem != null) {
+      Get.snackbar(
+        '⚠️ Farmer Registered',
+        syncProblem,
+        backgroundColor: Colors.orange.shade800,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.BOTTOM,
+        duration: const Duration(seconds: 12),
+        margin: const EdgeInsets.all(15),
+      );
+    } else {
+      Get.snackbar(
+        '✅ Farmer Registered!',
+        '$farmerName ka profile ban gaya! ID: $farmerUniqueId',
+        backgroundColor: primaryGreen,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.BOTTOM,
+        duration: const Duration(seconds: 2),
+        margin: const EdgeInsets.all(15),
+      );
+    }
 
     Navigator.of(context).pop(true);
   }
@@ -362,6 +499,7 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
                   icon: Icons.credit_card_rounded,
                   keyboardType: TextInputType.number,
                   maxLength: 14,
+                  errorText: _aadhaarError,
                 ),
 
                 _buildInput(
@@ -370,6 +508,8 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
                   hint: 'e.g. ABCDE1234F',
                   icon: Icons.badge_rounded,
                   maxLength: 10,
+                  upperCase: true,
+                  errorText: _panError,
                 ),
 
                 _buildLabel('Farmer ki Photo'),
@@ -417,6 +557,8 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
                   icon: Icons.numbers_rounded,
                   keyboardType: TextInputType.number,
                   maxLength: 18,
+                  digitsOnly: true,
+                  errorText: _accountError,
                 ),
 
                 _buildInput(
@@ -426,6 +568,8 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
                   icon: Icons.numbers_rounded,
                   keyboardType: TextInputType.number,
                   maxLength: 18,
+                  digitsOnly: true,
+                  errorText: _confirmError,
                 ),
 
                 _buildInput(
@@ -434,6 +578,8 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
                   hint: 'e.g. SBIN0001234 ya UCBA0632884',
                   icon: Icons.code_rounded,
                   maxLength: 11,
+                  upperCase: true,
+                  errorText: _ifscError,
                 ),
 
                 Padding(
@@ -692,6 +838,9 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
     TextInputType keyboardType = TextInputType.text,
     int? maxLength,
     bool enabled = true,
+    bool digitsOnly = false,
+    bool upperCase = false,
+    String? errorText,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -705,8 +854,16 @@ class _AddFarmerScreenStep2State extends State<AddFarmerScreenStep2> {
             keyboardType: keyboardType,
             maxLength: maxLength,
             enabled: enabled,
+            textCapitalization: upperCase
+                ? TextCapitalization.characters
+                : TextCapitalization.none,
+            inputFormatters: digitsOnly
+                ? [FilteringTextInputFormatter.digitsOnly]
+                : null,
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
             decoration: InputDecoration(
+              errorText: errorText,
+              errorMaxLines: 2,
               hintText: hint,
               hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 13),
               prefixIcon: Icon(icon, color: Colors.grey.shade400, size: 20),

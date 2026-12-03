@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -27,6 +29,12 @@ class _AppLockScreenState extends State<AppLockScreen> {
   bool _isCheckingBiometric = true;
   bool _showForgotConfirm = false; // inline confirm card (dialog nahi)
 
+  // 🔒 Galat PIN lockout — _lockRemainingMs > 0 matlab PIN entry band hai.
+  int _lockRemainingMs = 0;
+  int _attemptsLeft = AppLockService.maxPinAttempts; // 5 = koi galat try nahi
+  Timer? _lockTimer;
+  bool get _isLockedOut => _lockRemainingMs > 0;
+
   @override
   void initState() {
     super.initState();
@@ -35,6 +43,48 @@ class _AppLockScreenState extends State<AppLockScreen> {
       if (mounted) _focusNode.requestFocus();
     });
     _init();
+    _refreshLockout();
+  }
+
+  Future<void> _refreshLockout() async {
+    final ms = await AppLockService.instance.lockoutRemainingMs();
+    final left = await AppLockService.instance.attemptsLeft();
+    if (!mounted) return;
+    // Pehle ki galat tries (app band-khol ke bhi) yaad rehti hain.
+    setState(() => _attemptsLeft = ms > 0 ? 0 : left);
+    _applyLockout(ms);
+  }
+
+  void _applyLockout(int ms) {
+    _lockTimer?.cancel();
+    setState(() {
+      _lockRemainingMs = ms;
+      if (ms > 0) {
+        _pin = '';
+        _error = null;
+      }
+    });
+    if (ms > 0) {
+      // Har 30 second mein baaki time dobara nikalte hain — lock khatam hote
+      // hi PIN pad apne aap wapas aa jaata hai.
+      _lockTimer = Timer.periodic(const Duration(seconds: 30), (_) async {
+        final left = await AppLockService.instance.lockoutRemainingMs();
+        if (!mounted) return;
+        if (left <= 0) {
+          _lockTimer?.cancel();
+        }
+        setState(() => _lockRemainingMs = left);
+      });
+    }
+  }
+
+  String _formatRemaining(int ms) {
+    final totalMinutes = (ms / 60000).ceil();
+    final h = totalMinutes ~/ 60;
+    final m = totalMinutes % 60;
+    if (h > 0 && m > 0) return '$h ghante $m minute';
+    if (h > 0) return '$h ghante';
+    return '$m minute';
   }
 
   Future<void> _init() async {
@@ -61,6 +111,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
 
   void _onDigit(String digit) {
     _focusNode.requestFocus();
+    if (_isLockedOut) return;
     if (_pin.length >= 4) return;
     setState(() {
       _pin += digit;
@@ -76,14 +127,19 @@ class _AppLockScreenState extends State<AppLockScreen> {
   }
 
   Future<void> _submitPin() async {
-    final ok = await AppLockService.instance.verifyPin(_pin);
-    if (ok) {
+    final result = await AppLockService.instance.attemptPin(_pin);
+    if (result.success) {
       AppLockService.instance.unlock();
       return;
     }
     if (!mounted) return;
+    if (result.locked) {
+      _applyLockout(result.remainingMs);
+      return;
+    }
     setState(() {
-      _error = 'Galat PIN — dobara try karo';
+      _attemptsLeft = result.attemptsLeft;
+      _error = 'Galat PIN — ${result.attemptsLeft} baar bacha hai';
       _pin = '';
     });
   }
@@ -173,13 +229,14 @@ class _AppLockScreenState extends State<AppLockScreen> {
 
   @override
   void dispose() {
+    _lockTimer?.cancel();
     _focusNode.dispose();
     super.dispose();
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    if (_showForgotConfirm) return KeyEventResult.ignored;
+    if (_showForgotConfirm || _isLockedOut) return KeyEventResult.ignored;
     if (event.logicalKey == LogicalKeyboardKey.backspace) {
       _onBackspace();
       return KeyEventResult.handled;
@@ -238,7 +295,9 @@ class _AppLockScreenState extends State<AppLockScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Apna 4-digit PIN daalo',
+                        _isLockedOut
+                            ? 'PIN abhi lock hai'
+                            : 'Apna 4-digit PIN daalo',
                         style: TextStyle(
                           fontSize: 13,
                           color: Colors.white.withOpacity(0.8),
@@ -247,25 +306,27 @@ class _AppLockScreenState extends State<AppLockScreen> {
                       const SizedBox(height: 32),
 
                       // PIN dots
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: List.generate(4, (i) {
-                          final filled = i < _pin.length;
-                          return Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 8),
-                            width: 16,
-                            height: 16,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: filled
-                                  ? Colors.white
-                                  : Colors.white.withOpacity(0.25),
-                            ),
-                          );
-                        }),
-                      ),
+                      if (_isLockedOut) _buildLockedNotice(),
+                      if (!_isLockedOut)
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(4, (i) {
+                            final filled = i < _pin.length;
+                            return Container(
+                              margin: const EdgeInsets.symmetric(horizontal: 8),
+                              width: 16,
+                              height: 16,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: filled
+                                    ? Colors.white
+                                    : Colors.white.withOpacity(0.25),
+                              ),
+                            );
+                          }),
+                        ),
 
-                      if (_error != null) ...[
+                      if (_error != null && !_isLockedOut) ...[
                         const SizedBox(height: 14),
                         Text(
                           _error!,
@@ -276,10 +337,16 @@ class _AppLockScreenState extends State<AppLockScreen> {
                         ),
                       ],
 
+                      // Tries kam bachne par (2 ya 1) saaf chetavani.
+                      if (!_isLockedOut &&
+                          _attemptsLeft > 0 &&
+                          _attemptsLeft <= 2)
+                        _buildAttemptWarning(),
+
                       const SizedBox(height: 32),
 
                       // Number pad
-                      _buildNumberPad(),
+                      if (!_isLockedOut) _buildNumberPad(),
 
                       const SizedBox(height: 20),
 
@@ -317,6 +384,88 @@ class _AppLockScreenState extends State<AppLockScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildAttemptWarning() {
+    final n = _attemptsLeft;
+    final times = n == 1 ? 'ek baar' : '$n baar';
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 360),
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.amber.withOpacity(0.18),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.amberAccent.withOpacity(0.6)),
+      ),
+      child: Text(
+        'Aage sirf $n baar bacha hai.\n'
+        'Agar aap $times aur galat PIN daalte ho to 24 ghante ke liye lock lag jayega.\n'
+        'Ya to "PIN bhool gaye?" dabakar naya PIN banao, nahi to lock lag jayega.',
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 12.5,
+          height: 1.4,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLockedNotice() {
+    // Poori chaudai wala SizedBox — warna PIN-pad na hone par Column sikud
+    // kar screen ke left mein chala jaata tha.
+    return SizedBox(
+      width: double.infinity,
+      child: Center(child: _lockedNoticeCard()),
+    );
+  }
+
+  Widget _lockedNoticeCard() {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 360),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withOpacity(0.25)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'Bahut zyada galat PIN daale gaye.\nSuraksha ke liye PIN 24 ghante ke liye band hai.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              height: 1.4,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Baaki time: ${_formatRemaining(_lockRemainingMs)}',
+            style: const TextStyle(
+              color: Colors.amberAccent,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Face/Fingerprint se unlock kar sakte ho, ya "PIN bhool gaye?" dabakar logout karke password se dobara login karo.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white.withOpacity(0.8),
+              fontSize: 12,
+              height: 1.4,
+            ),
+          ),
+        ],
       ),
     );
   }

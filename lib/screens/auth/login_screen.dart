@@ -141,7 +141,7 @@ class _LoginScreenState extends State<LoginScreen> {
         snackPosition: SnackPosition.BOTTOM,
         margin: const EdgeInsets.all(15),
       );
-      await Future.delayed(const Duration(milliseconds: 800));
+      // (800ms ka nakli intezaar hata diya — snackbar agli screen par bhi dikhta rehta hai)
 
       await AppLockService.instance.routeAfterAuth(
         SubscriptionGate(
@@ -250,7 +250,7 @@ class _LoginScreenState extends State<LoginScreen> {
         snackPosition: SnackPosition.BOTTOM,
         margin: const EdgeInsets.all(15),
       );
-      await Future.delayed(const Duration(milliseconds: 800));
+      // (800ms ka nakli intezaar hata diya — snackbar agli screen par bhi dikhta rehta hai)
       // 🛑 NAYA — SubscriptionGate se wrap kiya. Pehle FarmerDashboard
       // seedha khulta tha, bina subscription check ke — matlab agar
       // company ka subscription expire ho chuka ho, tab bhi farmer login
@@ -322,7 +322,7 @@ class _LoginScreenState extends State<LoginScreen> {
         snackPosition: SnackPosition.BOTTOM,
         margin: const EdgeInsets.all(15),
       );
-      await Future.delayed(const Duration(milliseconds: 800));
+      // (800ms ka nakli intezaar hata diya — snackbar agli screen par bhi dikhta rehta hai)
       // 🛑 NAYA — yahan bhi SubscriptionGate se wrap kiya (upar
       // _submitFarmerPin wali wajah wahi hai).
       await AppLockService.instance.routeAfterAuth(

@@ -92,6 +92,16 @@ class CompanyStore {
     'subscriptionExpiryMs',
   };
 
+  // 🔒 SECURITY — ye keys SERVER (Cloud Functions / Admin SDK) control karta
+  // hai. App inhe Firestore se sirf PADHTA hai (hydrate/realtime listener se
+  // local prefs mein), kabhi wapas cloud par PUSH nahi karta. firestore.rules
+  // bhi in keys par client writes block karte hain.
+  static const _serverControlledKeys = {
+    'subscriptionStatus',
+    'trialExpiry',
+    'subscriptionExpiryMs',
+  };
+
   bool _hydrated = false;
   String? _activeCompanyId;
 
@@ -134,13 +144,19 @@ class CompanyStore {
     }
 
     try {
-      final profileSnap = await _companyRef(companyId).get();
+      // Profile aur data/main ek saath padho (pehle ek ke baad ek padhte the).
+      final snaps = await Future.wait([
+        _companyRef(companyId).get(),
+        _dataRef(companyId).get(),
+      ]);
+      final profileSnap = snaps[0];
+      final dataSnap = snaps[1];
+
       if (profileSnap.exists) {
         final profile = profileSnap.data() ?? {};
         await _writeProfileToPrefs(prefs, profile);
       }
 
-      final dataSnap = await _dataRef(companyId).get();
       if (dataSnap.exists) {
         final data = dataSnap.data() ?? {};
         await _writeDataDocToPrefs(prefs, data);
@@ -291,6 +307,48 @@ class CompanyStore {
       'companyName': companyName,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+  }
+
+  /// ✅ REPAIR — purane farmers (jo index feature se pehle add hue the) ka
+  /// `farmerPhoneIndex` doc bana deta hai. Sirf wahi likhta hai jo missing
+  /// ho, isliye baar-baar chalane se koi nuksaan nahi. Login ke baad
+  /// background mein chalta hai. Kitne naye index bane, wo count lautata hai.
+  Future<int> repairFarmerPhoneIndex({
+    required String companyId,
+    required String companyName,
+  }) async {
+    if (!FirebaseBootstrap.isReady) return 0;
+    final farmers = await getJsonList('companyFarmers');
+    if (farmers.isEmpty) return 0;
+
+    final existing = await _companyRef(
+      companyId,
+    ).collection('farmerPhoneIndex').get();
+    final have = existing.docs.map((d) => d.id).toSet();
+
+    var fixed = 0;
+    for (final f in farmers) {
+      final phone = _normalizePhone((f['phone'] ?? '').toString());
+      if (phone.length != 10 || have.contains(phone)) continue;
+      try {
+        await registerFarmerPhoneIndex(
+          companyId: companyId,
+          phone: phone,
+          farmerId: (f['id'] ?? '').toString(),
+          farmerName: (f['name'] ?? '').toString(),
+          companyName: companyName,
+        );
+        fixed++;
+      } catch (e) {
+        debugPrint(
+          '[CompanyStore] repairFarmerPhoneIndex failed for $phone: $e',
+        );
+      }
+    }
+    if (fixed > 0) {
+      debugPrint('[CompanyStore] repairFarmerPhoneIndex: $fixed index bane');
+    }
+    return fixed;
   }
 
   // 🛑 NAYA — Farmer ke phone number se uski company dhundhta hai, saari
@@ -452,14 +510,15 @@ class CompanyStore {
     };
 
     for (final key in stringKeys) {
+      // 🔒 subscription/trial keys server-controlled hain — kabhi push nahi.
+      if (_serverControlledKeys.contains(key)) continue;
       final v = prefs.getString(key);
       if (v != null) payload[key] = v;
     }
     for (final key in intKeys) {
-      // ✅ NOTE — 'subscriptionExpiryMs' website/server-controlled hai,
-      // isliye app kabhi ise khud cloud par push nahi karta (server hi
-      // asli 'subscriptionExpiry' Timestamp likhta hai). Ye loop harmless
-      // hai kyunki app kabhi is key ko local prefs mein set hi nahi karta.
+      // 🔒 'subscriptionExpiryMs' local-only (server ke 'subscriptionExpiry'
+      // Timestamp se banta hai) — cloud par kabhi wapas push nahi hota.
+      if (_serverControlledKeys.contains(key)) continue;
       final v = prefs.getInt(key);
       if (v != null) payload[key] = v;
     }
@@ -535,11 +594,12 @@ class CompanyStore {
     'minLiftingDays': 23,
     'maxLiftingDays': 60,
     'appliedCompanyRuleId': 1,
-    // ✅ NEW — har naye company ke liye 7-din ka free trial shuru
-    'subscriptionStatus': 'trial',
-    'trialExpiry': DateTime.now()
-        .add(const Duration(days: 7))
-        .toIso8601String(),
+    // 🔒 SECURITY — 7-din ka free trial ab SERVER set karta hai (Cloud
+    // Function `initCompanyTrial`, server ki clock + company ke createdAt
+    // se). Pehle yahan device ki clock se 'trialExpiry' banti thi, jise
+    // koi bhi badal sakta tha. Jab tak server field likhta hai (kuch
+    // second), PermissionService.isAccountActive() missing field ko
+    // "active" maanta hai, isliye koi lock/flicker nahi aata.
   };
 
   Future<void> _writeProfileToPrefs(
@@ -620,6 +680,7 @@ class CompanyStore {
 
   Future<void> _pushStringKeyToCloud(String key, String value) async {
     if (!stringKeys.contains(key)) return;
+    if (_serverControlledKeys.contains(key)) return; // 🔒 server-only
     final companyId = _activeCompanyId ?? await SessionService.companyId;
     if (companyId == null || !FirebaseBootstrap.isReady) return;
 
@@ -631,6 +692,7 @@ class CompanyStore {
 
   Future<void> _pushIntKeyToCloud(String key, int value) async {
     if (!intKeys.contains(key)) return;
+    if (_serverControlledKeys.contains(key)) return; // 🔒 server-only
     final companyId = _activeCompanyId ?? await SessionService.companyId;
     if (companyId == null || !FirebaseBootstrap.isReady) return;
 
