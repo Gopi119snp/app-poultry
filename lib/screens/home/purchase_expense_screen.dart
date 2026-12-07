@@ -78,26 +78,526 @@ String formatDateForBatch(String? rawDate) {
 /// ✅ NEW: Common date-picker row — purchase/allocation forms mein "Date"
 /// field ke liye reuse hota hai. Default hamesha AAJ ki date hoti hai;
 /// user tap karke change kar sakta hai.
+/// ✅ NEW: ISO ("2026-10-10T13:40...") ya "dd/MM/yyyy" — dono format ki date
+/// parse karta hai. Parse na ho to null.
+DateTime? parseFlexibleDate(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  try {
+    return DateTime.parse(raw.trim());
+  } catch (_) {}
+  final m = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})').firstMatch(raw.trim());
+  if (m != null) {
+    return DateTime(
+      int.parse(m.group(3)!),
+      int.parse(m.group(2)!),
+      int.parse(m.group(1)!),
+    );
+  }
+  return null;
+}
+
+/// ✅ NEW: Sirf date (time hata ke) — compare karne ke liye.
+DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+/// ✅ NEW: Allocation ki date, purchase date se PEHLE hai kya?
+bool isBeforePurchaseDate(DateTime allocDate, DateTime purchaseDate) =>
+    dateOnly(allocDate).isBefore(dateOnly(purchaseDate));
+
+/// ✅ NEW: Naye picked date ke saath purana time-of-day jod do — taaki
+/// purchase ki "date" (jo ek key bhi hai) hamesha unique rahe.
+DateTime mergePickedDate(DateTime picked, DateTime? original) {
+  final o = original ?? DateTime.now();
+  return DateTime(
+    picked.year,
+    picked.month,
+    picked.day,
+    o.hour,
+    o.minute,
+    o.second,
+    o.millisecond,
+  );
+}
+
+String formatDMY(DateTime d) =>
+    '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+
+/// ✅ NEW: STRONG WARNING — allocation date, purchase date se pehle ki hai.
+/// true = user ne phir bhi save karne ko bola. false = wapas jaakar date
+/// theek karni hai (default / safe option).
+Future<bool> confirmEarlyAllocation({
+  required BuildContext context,
+  required DateTime purchaseDate,
+  required DateTime allocDate,
+  required String lotName,
+  String itemLabel = 'Maal',
+}) async {
+  final res = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: Colors.red.shade50,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Colors.red.shade700, width: 2),
+      ),
+      title: Row(
+        children: [
+          Icon(Icons.dangerous_rounded, color: Colors.red.shade800, size: 30),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '⛔ KHABARDAAR! Galat Date',
+              style: TextStyle(
+                color: Colors.red.shade900,
+                fontWeight: FontWeight.w900,
+                fontSize: 17,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '"$lotName" ka $itemLabel ${formatDMY(purchaseDate)} ko kharida gaya tha.',
+              style: const TextStyle(fontSize: 14),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Aap ${formatDMY(allocDate)} ko allocate dikha rahe hain — yaani KHARIDNE SE PEHLE hi maal de diya! Ye ho hi nahi sakta.',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: Colors.red.shade900,
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Galat date se hisaab, batch ki start date aur reports sab bigad jayenge. Date theek karna hi sahi hai.',
+              style: TextStyle(fontSize: 13, color: Colors.black87),
+            ),
+          ],
+        ),
+      ),
+      actionsAlignment: MainAxisAlignment.spaceBetween,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: Text(
+            'Phir Bhi Save Karo',
+            style: TextStyle(color: Colors.red.shade800, fontSize: 12),
+          ),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.green.shade700,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('Wapas Jao, Date Sahi Karo'),
+        ),
+      ],
+    ),
+  );
+  return res == true;
+}
+
+/// ✅ NEW: STRONG WARNING — purchase date aage badhane se kuch allocations
+/// ab purchase se PEHLE ki ho jayengi.
+Future<bool> confirmPurchaseDateAfterAllocations({
+  required BuildContext context,
+  required DateTime newPurchaseDate,
+  required int earlyCount,
+  required DateTime earliestAllocDate,
+}) async {
+  final res = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: Colors.red.shade50,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Colors.red.shade700, width: 2),
+      ),
+      title: Row(
+        children: [
+          Icon(Icons.dangerous_rounded, color: Colors.red.shade800, size: 30),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '⛔ KHABARDAAR! Date Mel Nahi Khati',
+              style: TextStyle(
+                color: Colors.red.shade900,
+                fontWeight: FontWeight.w900,
+                fontSize: 17,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: Text(
+        'Naya purchase date ${formatDMY(newPurchaseDate)} hai, lekin is lot ke $earlyCount allocation isse PEHLE ke hain (sabse purana ${formatDMY(earliestAllocDate)}).\n\nYaani maal kharidne se pehle hi baant diya gaya dikhega. Hisaab bigad sakta hai — pehle un allocations ki date theek karo.',
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: Colors.red.shade900,
+        ),
+      ),
+      actionsAlignment: MainAxisAlignment.spaceBetween,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: Text(
+            'Phir Bhi Save Karo',
+            style: TextStyle(color: Colors.red.shade800, fontSize: 12),
+          ),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.green.shade700,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('Wapas Jao, Date Sahi Karo'),
+        ),
+      ],
+    ),
+  );
+  return res == true;
+}
+
+/// ✅ NEW: Running-stock (Feed/Medicine) ke liye date-wise stock check.
+/// isIn = true → maal aaya (purchase), false → maal gaya (allocation/sale).
+class StockEvent {
+  final DateTime date;
+  final double qty;
+  final bool isIn;
+  const StockEvent(this.date, this.qty, this.isIn);
+}
+
+class StockShortage {
+  final DateTime date; // pehli date jis din stock negative hua
+  final double shortage; // kitna kam pada
+  const StockShortage(this.date, this.shortage);
+}
+
+double stockNum(dynamic v) =>
+    v is num ? v.toDouble() : (double.tryParse(v?.toString() ?? '') ?? 0.0);
+
+/// Events ko date-wise chalao (same din: pehle purchase, phir nikasi).
+/// Koi bhi din stock zero se neeche gaya to pehli aisi date return hoti hai.
+StockShortage? findStockShortage(List<StockEvent> events) {
+  final sorted = List<StockEvent>.from(events);
+  sorted.sort((a, b) {
+    final c = dateOnly(a.date).compareTo(dateOnly(b.date));
+    if (c != 0) return c;
+    if (a.isIn == b.isIn) return 0;
+    return a.isIn ? -1 : 1;
+  });
+  double bal = 0.0;
+  for (final e in sorted) {
+    bal += e.isIn ? e.qty : -e.qty;
+    if (bal < -0.000001) return StockShortage(dateOnly(e.date), -bal);
+  }
+  return null;
+}
+
+/// Badlav ke BAAD ki situation, pehle se kharab hai to hi warning (purana
+/// kharab data baar-baar na chillaye).
+bool isWorseShortage(StockShortage? before, StockShortage? after) {
+  if (after == null) return false;
+  if (before == null) return true;
+  if (after.date.isBefore(before.date)) return true;
+  return after.shortage > before.shortage + 0.000001;
+}
+
+/// Feed ke ek type ke saare events. Optional: ek purchase/allocation ko
+/// badla hua maan kar, ya ek naya allocation jod kar check karne ke liye.
+List<StockEvent> buildFeedEvents(
+  Map<String, dynamic> feedType, {
+  int? replacePurchaseIndex,
+  Map<String, dynamic>? newPurchase,
+  int? replaceAllocIndex,
+  Map<String, dynamic>? newAlloc,
+  Map<String, dynamic>? addAlloc,
+}) {
+  final events = <StockEvent>[];
+  final purchases = (feedType['purchaseHistory'] as List?) ?? [];
+  for (int i = 0; i < purchases.length; i++) {
+    final Map p = (i == replacePurchaseIndex && newPurchase != null)
+        ? newPurchase
+        : (purchases[i] as Map);
+    final d = parseFlexibleDate(p['date']?.toString()) ?? DateTime(2000);
+    events.add(StockEvent(d, stockNum(p['bags']), true));
+  }
+  final allocs = (feedType['allocations'] as List?) ?? [];
+  for (int i = 0; i < allocs.length; i++) {
+    final Map a = (i == replaceAllocIndex && newAlloc != null)
+        ? newAlloc
+        : (allocs[i] as Map);
+    final d = parseFlexibleDate(a['allocatedOn']?.toString()) ?? DateTime(2100);
+    events.add(StockEvent(d, stockNum(a['qty']), false));
+  }
+  if (addAlloc != null) {
+    final d =
+        parseFlexibleDate(addAlloc['allocatedOn']?.toString()) ??
+        DateTime.now();
+    events.add(StockEvent(d, stockNum(addAlloc['qty']), false));
+  }
+  final sales = (feedType['privateSales'] as List?) ?? [];
+  for (final sale in sales) {
+    final Map m = sale as Map;
+    final d = parseFlexibleDate(m['date']?.toString()) ?? DateTime(2100);
+    events.add(StockEvent(d, stockNum(m['qty']), false));
+  }
+  return events;
+}
+
+/// Naya feed allocation (S/G/F quantities, ek date par) — kis type mein us
+/// date tak maal kam padega? Warning ki lines return hoti hain.
+List<String> feedAddShortageLines(
+  List<Map<String, dynamic>> stock,
+  Map<String, double> qtyByType,
+  DateTime allocDate,
+) {
+  final lines = <String>[];
+  for (final id in kFeedTypeIds) {
+    final double q = qtyByType[id] ?? 0.0;
+    if (q <= 0) continue;
+    final entry = stock.firstWhere((s) => s['id'] == id, orElse: () => {});
+    if (entry.isEmpty) continue;
+    final before = findStockShortage(buildFeedEvents(entry));
+    final after = findStockShortage(
+      buildFeedEvents(
+        entry,
+        addAlloc: {'qty': q, 'allocatedOn': allocDate.toIso8601String()},
+      ),
+    );
+    if (isWorseShortage(before, after)) {
+      lines.add(
+        '${kFeedTypeNames[id] ?? id}: ${formatDMY(after!.date)} ko ${after.shortage.toStringAsFixed(0)} bag kam padega — us din tak itna maal aaya hi nahi tha.',
+      );
+    }
+  }
+  return lines;
+}
+
+/// ✅ NEW: Medicine ke private sales (medicineSalesHistory) se is medicine ki
+/// nikasi — [{date, qty(base unit)}].
+Future<List<Map<String, dynamic>>> loadMedicineSaleLines(String mId) async {
+  final lines = <Map<String, dynamic>>[];
+  final String? sj = await CompanyStore.instance.getString(
+    'medicineSalesHistory',
+  );
+  if (sj == null) return lines;
+  try {
+    final List<dynamic> raw = json.decode(sj);
+    for (final sale in raw) {
+      final items = sale['items'] as List<dynamic>? ?? [];
+      for (final item in items) {
+        if (item['medicineId']?.toString() != mId) continue;
+        lines.add({
+          'date': sale['date']?.toString(),
+          'qty': stockNum(item['qtyInBaseUnit'] ?? item['qty']),
+        });
+      }
+    }
+  } catch (_) {}
+  return lines;
+}
+
+/// Medicine ke saare stock-in / stock-out events (base unit mein).
+List<StockEvent> buildMedicineEvents(
+  Map<String, dynamic> med,
+  List<Map<String, dynamic>> saleLines, {
+  int? replacePurchaseIndex,
+  Map<String, dynamic>? newPurchase,
+  int? replaceAllocIndex,
+  Map<String, dynamic>? newAlloc,
+  Map<String, dynamic>? addAlloc,
+}) {
+  final events = <StockEvent>[];
+  final purchases = (med['purchaseHistory'] as List?) ?? [];
+  for (int i = 0; i < purchases.length; i++) {
+    final Map p = (i == replacePurchaseIndex && newPurchase != null)
+        ? newPurchase
+        : (purchases[i] as Map);
+    final d = parseFlexibleDate(p['date']?.toString()) ?? DateTime(2000);
+    events.add(StockEvent(d, stockNum(p['qtyInBaseUnit'] ?? p['qty']), true));
+  }
+  final allocs = (med['allocations'] as List?) ?? [];
+  for (int i = 0; i < allocs.length; i++) {
+    final Map a = (i == replaceAllocIndex && newAlloc != null)
+        ? newAlloc
+        : (allocs[i] as Map);
+    final d =
+        parseFlexibleDate((a['allocatedOn'] ?? a['date'])?.toString()) ??
+        DateTime(2100);
+    events.add(StockEvent(d, stockNum(a['qtyInBaseUnit'] ?? a['qty']), false));
+  }
+  if (addAlloc != null) {
+    final d =
+        parseFlexibleDate(addAlloc['allocatedOn']?.toString()) ??
+        DateTime.now();
+    events.add(
+      StockEvent(
+        d,
+        stockNum(addAlloc['qtyInBaseUnit'] ?? addAlloc['qty']),
+        false,
+      ),
+    );
+  }
+  for (final sl in saleLines) {
+    final d = parseFlexibleDate(sl['date']?.toString()) ?? DateTime(2100);
+    events.add(StockEvent(d, stockNum(sl['qty']), false));
+  }
+  return events;
+}
+
+/// Badlav ke baad medicine ka stock kisi din kam padta hai? Warning line ya null.
+String? medicineShortageMessage(
+  Map<String, dynamic> med,
+  List<Map<String, dynamic>> saleLines, {
+  int? replacePurchaseIndex,
+  Map<String, dynamic>? newPurchase,
+  int? replaceAllocIndex,
+  Map<String, dynamic>? newAlloc,
+  Map<String, dynamic>? addAlloc,
+  String suffix = 'us din tak itna maal aaya hi nahi tha.',
+}) {
+  final before = findStockShortage(buildMedicineEvents(med, saleLines));
+  final after = findStockShortage(
+    buildMedicineEvents(
+      med,
+      saleLines,
+      replacePurchaseIndex: replacePurchaseIndex,
+      newPurchase: newPurchase,
+      replaceAllocIndex: replaceAllocIndex,
+      newAlloc: newAlloc,
+      addAlloc: addAlloc,
+    ),
+  );
+  if (!isWorseShortage(before, after)) return null;
+  final unit = med['unit']?.toString() ?? '';
+  return '${med['name'] ?? 'Medicine'}: ${formatDMY(after!.date)} ko ${after.shortage.toStringAsFixed(2)} $unit kam padega — $suffix';
+}
+
+/// ✅ NEW: STRONG WARNING — date-wise stock kam pad raha hai.
+Future<bool> confirmStockShortage({
+  required BuildContext context,
+  required List<String> lines,
+  String title = '⛔ KHABARDAAR! Maal Pehle Tha Hi Nahi',
+}) async {
+  final res = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: Colors.red.shade50,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Colors.red.shade700, width: 2),
+      ),
+      title: Row(
+        children: [
+          Icon(Icons.dangerous_rounded, color: Colors.red.shade800, size: 30),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                color: Colors.red.shade900,
+                fontWeight: FontWeight.w900,
+                fontSize: 17,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Is date ke hisaab se stock kam pad raha hai:',
+              style: TextStyle(fontSize: 14),
+            ),
+            const SizedBox(height: 8),
+            for (final l in lines)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  '• $l',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.red.shade900,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 6),
+            const Text(
+              'Galat date se stock, cost aur reports sab bigad sakte hain. Date theek karna hi sahi hai.',
+              style: TextStyle(fontSize: 13, color: Colors.black87),
+            ),
+          ],
+        ),
+      ),
+      actionsAlignment: MainAxisAlignment.spaceBetween,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: Text(
+            'Phir Bhi Save Karo',
+            style: TextStyle(color: Colors.red.shade800, fontSize: 12),
+          ),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.green.shade700,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('Wapas Jao, Date Sahi Karo'),
+        ),
+      ],
+    ),
+  );
+  return res == true;
+}
+
 Widget buildDatePickerField({
   required BuildContext context,
   required DateTime selectedDate,
   required void Function(DateTime) onChanged,
   String label = 'Date',
+  bool enabled = true, // ✅ NEW: view mode mein sirf dikhao, tap band
 }) {
   return InkWell(
     borderRadius: BorderRadius.circular(10),
-    onTap: () async {
-      final DateTime? picked = await showDatePicker(
-        context: context,
-        initialDate: selectedDate,
-        firstDate: DateTime(2020, 1, 1),
-        lastDate: DateTime.now(),
-      );
-      if (picked != null) onChanged(picked);
-    },
+    onTap: !enabled
+        ? null
+        : () async {
+            final DateTime first = DateTime(2020, 1, 1);
+            final DateTime last = DateTime.now();
+            DateTime initial = selectedDate;
+            if (initial.isBefore(first)) initial = first;
+            if (initial.isAfter(last)) initial = last;
+            final DateTime? picked = await showDatePicker(
+              context: context,
+              initialDate: initial,
+              firstDate: first,
+              lastDate: last,
+            );
+            if (picked != null) onChanged(picked);
+          },
     child: InputDecorator(
       decoration: InputDecoration(
         labelText: label,
+        enabled: enabled,
         prefixIcon: const Icon(Icons.calendar_today_rounded, size: 18),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
         contentPadding: const EdgeInsets.symmetric(
@@ -326,6 +826,16 @@ class _PurchaseExpenseScreenState extends State<PurchaseExpenseScreen> {
 
       bool isEditMode = false; // Pehle sirf info dikhegi
 
+      // ✅ NEW: Allocation date edit — purani date ya (na ho to) aaj
+      final DateTime? originalAllocDate = parseFlexibleDate(
+        thisAlloc['allocatedOn']?.toString(),
+      );
+      DateTime editAllocDate = originalAllocDate ?? DateTime.now();
+      bool allocDateTouched = false;
+      final DateTime? purchaseDateParsed = parseFlexibleDate(
+        purchaseEntry['date']?.toString(),
+      );
+
       showDialog(
         context: context,
         barrierDismissible: false,
@@ -529,6 +1039,36 @@ class _PurchaseExpenseScreenState extends State<PurchaseExpenseScreen> {
                               ),
                               const SizedBox(height: 14),
                             ],
+
+                            // ✅ NEW: Allocation Date (edit mode mein badal sakte hain)
+                            buildDatePickerField(
+                              context: context,
+                              selectedDate: editAllocDate,
+                              label: 'Allocation Date',
+                              enabled: isEditMode,
+                              onChanged: (d) => setModalState(() {
+                                editAllocDate = d;
+                                allocDateTouched = true;
+                              }),
+                            ),
+                            if (isEditMode &&
+                                purchaseDateParsed != null &&
+                                isBeforePurchaseDate(
+                                  editAllocDate,
+                                  purchaseDateParsed,
+                                ))
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Text(
+                                  '⛔ Ye date purchase date (${formatDMY(purchaseDateParsed)}) se pehle ki hai!',
+                                  style: TextStyle(
+                                    color: Colors.red.shade800,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            const SizedBox(height: 14),
 
                             // Name Field
                             TextField(
@@ -841,6 +1381,31 @@ class _PurchaseExpenseScreenState extends State<PurchaseExpenseScreen> {
                                 return;
                               }
 
+                              // ✅ NEW: Date purchase se pehle ki ho to STRONG warning
+                              if (allocDateTouched &&
+                                  purchaseDateParsed != null &&
+                                  isBeforePurchaseDate(
+                                    editAllocDate,
+                                    purchaseDateParsed,
+                                  )) {
+                                final bool goAhead =
+                                    await confirmEarlyAllocation(
+                                      context: context,
+                                      purchaseDate: purchaseDateParsed,
+                                      allocDate: editAllocDate,
+                                      lotName: company,
+                                      itemLabel: 'Chicks',
+                                    );
+                                if (!goAhead) return;
+                              }
+                              final String newAllocatedOnIso = allocDateTouched
+                                  ? mergePickedDate(
+                                      editAllocDate,
+                                      originalAllocDate,
+                                    ).toIso8601String()
+                                  : (thisAlloc['allocatedOn']?.toString() ??
+                                        '');
+
                               // Update logic
                               savedAllocations[entryIndex] = {
                                 ...savedAllocations[entryIndex],
@@ -849,6 +1414,8 @@ class _PurchaseExpenseScreenState extends State<PurchaseExpenseScreen> {
                                 'qty': newQtyVal,
                                 'rate': newRateVal,
                                 'paid': double.tryParse(paidCtrl.text) ?? 0.0,
+                                if (allocDateTouched)
+                                  'allocatedOn': newAllocatedOnIso,
                                 'editedOn': DateTime.now().toIso8601String(),
                               };
 
@@ -876,6 +1443,47 @@ class _PurchaseExpenseScreenState extends State<PurchaseExpenseScreen> {
                                 'chicksPurchaseHistory',
                                 json.encode(allEntries),
                               );
+
+                              // ✅ NEW: Date badli aur ye allocation farmer ke
+                              // batch se linked hai → batch ki startDate bhi
+                              // usi date par sync karo.
+                              if (allocDateTouched &&
+                                  allocType == 'Company' &&
+                                  (thisAlloc['batchId']
+                                          ?.toString()
+                                          .isNotEmpty ??
+                                      false)) {
+                                try {
+                                  final linkedBatchId = thisAlloc['batchId']
+                                      .toString();
+                                  final farmersList = await CompanyStore
+                                      .instance
+                                      .getJsonList('companyFarmers');
+                                  bool farmersChanged = false;
+                                  for (final f in farmersList) {
+                                    final bl = f['batches'];
+                                    if (bl is! List) continue;
+                                    for (final b in bl) {
+                                      if (b is Map &&
+                                          b['batchId']?.toString() ==
+                                              linkedBatchId) {
+                                        b['startDate'] = formatDateForBatch(
+                                          newAllocatedOnIso,
+                                        );
+                                        farmersChanged = true;
+                                      }
+                                    }
+                                  }
+                                  if (farmersChanged) {
+                                    await CompanyStore.instance.saveJsonList(
+                                      'companyFarmers',
+                                      farmersList,
+                                    );
+                                  }
+                                } catch (e) {
+                                  debugPrint('Batch startDate sync fail: $e');
+                                }
+                              }
 
                               Navigator.pop(context);
                               Get.snackbar(
@@ -920,6 +1528,9 @@ class _PurchaseExpenseScreenState extends State<PurchaseExpenseScreen> {
 
     // ✅ NEW: Allocation Date — default aaj
     DateTime selectedAllocDate = DateTime.now();
+    final DateTime? purchaseDateForAdd = parseFlexibleDate(
+      purchaseEntry['date']?.toString(),
+    );
 
     // Already allocated qty
     double alreadyAllocated = savedAllocations.fold(
@@ -1099,12 +1710,33 @@ class _PurchaseExpenseScreenState extends State<PurchaseExpenseScreen> {
                   // ✅ NEW: Allocation Date field
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: buildDatePickerField(
-                      context: context,
-                      selectedDate: selectedAllocDate,
-                      label: 'Allocation Date',
-                      onChanged: (d) =>
-                          setModalState(() => selectedAllocDate = d),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        buildDatePickerField(
+                          context: context,
+                          selectedDate: selectedAllocDate,
+                          label: 'Allocation Date',
+                          onChanged: (d) =>
+                              setModalState(() => selectedAllocDate = d),
+                        ),
+                        if (purchaseDateForAdd != null &&
+                            isBeforePurchaseDate(
+                              selectedAllocDate,
+                              purchaseDateForAdd,
+                            ))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(
+                              '⛔ Ye date purchase date (${formatDMY(purchaseDateForAdd)}) se pehle ki hai!',
+                              style: TextStyle(
+                                color: Colors.red.shade800,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
 
@@ -1925,6 +2557,24 @@ class _PurchaseExpenseScreenState extends State<PurchaseExpenseScreen> {
                                 }
                               }
 
+                              // ✅ NEW: Allocation date, purchase date se pehle ki
+                              // ho to STRONG warning — user confirm kare tabhi aage.
+                              if (purchaseDateForAdd != null &&
+                                  isBeforePurchaseDate(
+                                    selectedAllocDate,
+                                    purchaseDateForAdd,
+                                  )) {
+                                final bool goAhead =
+                                    await confirmEarlyAllocation(
+                                      context: context,
+                                      purchaseDate: purchaseDateForAdd,
+                                      allocDate: selectedAllocDate,
+                                      lotName: company,
+                                      itemLabel: 'Chicks',
+                                    );
+                                if (!goAhead) return;
+                              }
+
                               // ══════════════════════════════════════
                               // STEP 2: SAVE LOGIC — CompanyStore mein update (company-prefixed)
                               // ══════════════════════════════════════
@@ -2575,6 +3225,594 @@ class _ChicksHistoryScreenState extends State<ChicksHistoryScreen>
     }
   }
 
+  // ✅ NEW: Chicks purchase edit — poora full-screen form (add form jaisa:
+  // Billed + Free chicks, Bhada, Summary) aur Purchase Date bhi edit hoti hai.
+  // NOTE: Purchase ko list mein uski PURANI date se dhoondha jaata hai (date
+  // hi key hai), phir naya data + (agar badli ho to) nayi date likhi jaati hai.
+  Future<void> _showEditPurchaseDialog(ChicksPurchase purchase) async {
+    double numOf(dynamic v) =>
+        v is num ? v.toDouble() : (double.tryParse(v?.toString() ?? '') ?? 0.0);
+
+    // 1. Raw entry nikalo (billedQty/freeQty/transportCost yahin milte hain)
+    final String? firstJson = await CompanyStore.instance.getString(
+      'chicksPurchaseHistory',
+    );
+    List<dynamic> firstAll = [];
+    if (firstJson != null) {
+      try {
+        firstAll = json.decode(firstJson);
+      } catch (_) {}
+    }
+    final int firstIdx = firstAll.indexWhere(
+      (e) => e is Map && e['date']?.toString() == purchase.date,
+    );
+    if (firstIdx == -1) {
+      Get.snackbar(
+        'Error ⚠️',
+        'Ye purchase list mein nahi mila. Screen refresh karke dobara try karo.',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    final Map<String, dynamic> raw = Map<String, dynamic>.from(
+      firstAll[firstIdx] as Map,
+    );
+
+    // 2. Purani values — purane entries mein billed/free/transport nahi the
+    final double oldTotalChicks = numOf(raw['quantity']);
+    final double oldRate = numOf(raw['rate']);
+    final bool hasBreakup = raw['billedQty'] != null;
+    final double oldBilled = hasBreakup
+        ? numOf(raw['billedQty'])
+        : oldTotalChicks;
+    final double oldFree = hasBreakup ? numOf(raw['freeQty']) : 0.0;
+    double oldTransport = 0.0;
+    if (raw['transportCost'] != null) {
+      oldTransport = numOf(raw['transportCost']);
+    } else {
+      final double diff = numOf(raw['totalAmount']) - (oldBilled * oldRate);
+      oldTransport = diff > 0 ? diff : 0.0;
+    }
+
+    final double allocatedQty = purchase.allocations.fold(
+      0.0,
+      (sum, a) => sum + ((a['qty'] as num?)?.toDouble() ?? 0.0),
+    );
+
+    String fmtNum(double v) =>
+        v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
+
+    final companyCtrl = TextEditingController(text: purchase.company);
+    final breedCtrl = TextEditingController(text: purchase.breed);
+    final billedQtyCtrl = TextEditingController(text: fmtNum(oldBilled));
+    final freeQtyCtrl = TextEditingController(
+      text: oldFree > 0 ? fmtNum(oldFree) : '',
+    );
+    final rateCtrl = TextEditingController(text: fmtNum(oldRate));
+    final transportCtrl = TextEditingController(
+      text: oldTransport > 0 ? fmtNum(oldTransport) : '',
+    );
+    String freeType = 'Number';
+    final DateTime? originalDate = parseFlexibleDate(purchase.date);
+    DateTime pickedDate = originalDate ?? DateTime.now();
+    bool dateTouched = false;
+
+    final bool? saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => Dialog.fullscreen(
+        child: StatefulBuilder(
+          builder: (dialogCtx, setModalState) {
+            final double billedQty =
+                double.tryParse(billedQtyCtrl.text.trim()) ?? 0.0;
+            final double freeInput =
+                double.tryParse(freeQtyCtrl.text.trim()) ?? 0.0;
+            final double freeQty = freeType == 'Percentage'
+                ? (billedQty * freeInput / 100)
+                : freeInput;
+            final double totalChicks = billedQty + freeQty;
+            final double rate = double.tryParse(rateCtrl.text.trim()) ?? 0.0;
+            final double transportCost =
+                double.tryParse(transportCtrl.text.trim()) ?? 0.0;
+            final double chicksCost = billedQty * rate;
+            final double grandTotal = chicksCost + transportCost;
+            final double effectiveRate = totalChicks > 0
+                ? (grandTotal / totalChicks)
+                : 0.0;
+            final bool belowAllocated = totalChicks < allocatedQty;
+
+            // Live check: naye purchase date se pehle ki allocations
+            int earlyCount = 0;
+            DateTime? earliest;
+            if (dateTouched) {
+              for (final a in purchase.allocations) {
+                final ad = parseFlexibleDate(a['allocatedOn']?.toString());
+                if (ad != null && isBeforePurchaseDate(ad, pickedDate)) {
+                  earlyCount++;
+                  if (earliest == null || ad.isBefore(earliest)) {
+                    earliest = ad;
+                  }
+                }
+              }
+            }
+            final DateTime? earliestAlloc = earliest;
+
+            return Scaffold(
+              backgroundColor: const Color(0xFFF9FBF9),
+              appBar: AppBar(
+                backgroundColor: Colors.orange.shade800,
+                elevation: 0,
+                leading: IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white),
+                  onPressed: () => Navigator.pop(dialogCtx, false),
+                ),
+                title: const Row(
+                  children: [
+                    Text('✏️', style: TextStyle(fontSize: 20)),
+                    SizedBox(width: 8),
+                    Text(
+                      'Edit Chicks Purchase',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (allocatedQty > 0) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: belowAllocated
+                              ? Colors.red.shade50
+                              : Colors.orange.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: belowAllocated
+                                ? Colors.red.shade300
+                                : Colors.orange.shade200,
+                          ),
+                        ),
+                        child: Text(
+                          belowAllocated
+                              ? '⛔ ${allocatedQty.toStringAsFixed(0)} chicks pehle se allocate ho chuke hain. Total chicks (Billed + Free) isse kam nahi ho sakte.'
+                              : 'ℹ️ ${allocatedQty.toStringAsFixed(0)} chicks pehle se allocate hain. Total chicks (Billed + Free) isse kam nahi ho sakte.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: belowAllocated
+                                ? Colors.red.shade800
+                                : Colors.orange.shade900,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    TextField(
+                      controller: companyCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Hatchery/Company Ka Naam *',
+                        prefixIcon: const Icon(Icons.business_rounded),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: breedCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Breed / Nasal (Optional)',
+                        prefixIcon: const Icon(Icons.pets_rounded),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    buildDatePickerField(
+                      context: dialogCtx,
+                      selectedDate: pickedDate,
+                      label: 'Purchase Date',
+                      onChanged: (d) => setModalState(() {
+                        pickedDate = d;
+                        dateTouched = true;
+                      }),
+                    ),
+                    if (earlyCount > 0 && earliestAlloc != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          '⛔ Is lot ke $earlyCount allocation is date se pehle ke hain (sabse purana ${formatDMY(earliestAlloc)})!',
+                          style: TextStyle(
+                            color: Colors.red.shade800,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 24),
+                    const Text(
+                      'Chicks Quantity & Rate',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: billedQtyCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            onChanged: (_) => setModalState(() {}),
+                            decoration: InputDecoration(
+                              labelText: 'Billed Chicks *',
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: rateCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            onChanged: (_) => setModalState(() {}),
+                            decoration: InputDecoration(
+                              labelText: 'Rate/Chick (₹) *',
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.orange.shade200),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Free Chicks (Mortality Cover)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.black87,
+                                ),
+                              ),
+                              Row(
+                                children: [
+                                  ChoiceChip(
+                                    label: const Text('%'),
+                                    selected: freeType == 'Percentage',
+                                    onSelected: (val) => setModalState(
+                                      () => freeType = 'Percentage',
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ChoiceChip(
+                                    label: const Text('Num'),
+                                    selected: freeType == 'Number',
+                                    onSelected: (val) => setModalState(
+                                      () => freeType = 'Number',
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: freeQtyCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            onChanged: (_) => setModalState(() {}),
+                            decoration: InputDecoration(
+                              labelText: freeType == 'Percentage'
+                                  ? 'Free Percentage (%)'
+                                  : 'Free Chicks Number',
+                              filled: true,
+                              fillColor: Colors.white,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          ),
+                          if (freeQty > 0) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              '💡 Calculated Free Chicks: ${freeQty.toStringAsFixed(0)} pcs',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.orange.shade800,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: transportCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (_) => setModalState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Gaadi Bhada / Transport (₹)',
+                        prefixIcon: const Icon(Icons.local_shipping_rounded),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.shade800,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '📊 Purchase Summary',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Total Chicks (Billed + Free)',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              Text(
+                                '${totalChicks.toStringAsFixed(0)} pcs',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Actual Rate/Chick (Bhada milakar)',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              Text(
+                                '₹${effectiveRate.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8.0),
+                            child: Divider(color: Colors.white24, height: 1),
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                '💰 Grand Total',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                '₹${grandTotal.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 30),
+                  ],
+                ),
+              ),
+              bottomNavigationBar: Container(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                color: Colors.white,
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.green.shade700,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final String company = companyCtrl.text.trim();
+                      if (company.isEmpty || billedQty <= 0 || rate <= 0) {
+                        Get.snackbar(
+                          'Sahi Value Daalein ⚠️',
+                          'Company ka naam, Billed Quantity aur rate bharna zaroori hai.',
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                          snackPosition: SnackPosition.BOTTOM,
+                          margin: const EdgeInsets.all(15),
+                        );
+                        return;
+                      }
+                      if (totalChicks < allocatedQty) {
+                        Get.snackbar(
+                          'Galti ⚠️',
+                          'Total chicks ${allocatedQty.toStringAsFixed(0)} se kam nahi ho sakte — itne chicks allocate ho chuke hain.',
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                          snackPosition: SnackPosition.BOTTOM,
+                          margin: const EdgeInsets.all(15),
+                        );
+                        return;
+                      }
+
+                      // Date aage badhne se allocations purchase se pehle ki
+                      // ho gayi to STRONG warning
+                      if (earlyCount > 0 && earliestAlloc != null) {
+                        final bool ok =
+                            await confirmPurchaseDateAfterAllocations(
+                              context: dialogCtx,
+                              newPurchaseDate: pickedDate,
+                              earlyCount: earlyCount,
+                              earliestAllocDate: earliestAlloc,
+                            );
+                        if (!ok) return;
+                      }
+
+                      // Fresh read — purani date se entry dhoondo (date hi key hai)
+                      final String? jsonStr = await CompanyStore.instance
+                          .getString('chicksPurchaseHistory');
+                      List<dynamic> all = [];
+                      if (jsonStr != null) {
+                        try {
+                          all = json.decode(jsonStr);
+                        } catch (_) {}
+                      }
+                      final int idx = all.indexWhere(
+                        (e) =>
+                            e is Map && e['date']?.toString() == purchase.date,
+                      );
+                      if (idx == -1) {
+                        Get.snackbar(
+                          'Error ⚠️',
+                          'Ye purchase list mein nahi mila. Screen refresh karke dobara try karo.',
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                        );
+                        return;
+                      }
+
+                      final Map<String, dynamic> updated =
+                          Map<String, dynamic>.from(all[idx] as Map);
+                      updated['company'] = company;
+                      updated['breed'] = breedCtrl.text.trim();
+                      updated['quantity'] = totalChicks;
+                      updated['billedQty'] = billedQty;
+                      updated['freeQty'] = freeQty;
+                      updated['rate'] = rate;
+                      updated['transportCost'] = transportCost;
+                      updated['totalAmount'] = grandTotal;
+                      updated['effectiveRate'] = effectiveRate;
+                      if (dateTouched) {
+                        updated['date'] = mergePickedDate(
+                          pickedDate,
+                          originalDate,
+                        ).toIso8601String();
+                      }
+                      updated['editedOn'] = DateTime.now().toIso8601String();
+                      all[idx] = updated;
+
+                      await CompanyStore.instance.setString(
+                        'chicksPurchaseHistory',
+                        json.encode(all),
+                      );
+                      ActivityLogger.log(
+                        actionType: 'EDIT',
+                        module: 'Purchase',
+                        message:
+                            'Chicks purchase edit hua: "$company" ${totalChicks.toStringAsFixed(0)} chicks @ ₹${rate.toStringAsFixed(2)}'
+                            '${dateTouched ? " (date: ${formatDMY(pickedDate)})" : ""}',
+                      );
+
+                      if (!dialogCtx.mounted) return;
+                      Navigator.pop(dialogCtx, true);
+                    },
+                    child: const Text(
+                      'Save Changes',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+
+    companyCtrl.dispose();
+    breedCtrl.dispose();
+    billedQtyCtrl.dispose();
+    freeQtyCtrl.dispose();
+    rateCtrl.dispose();
+    transportCtrl.dispose();
+
+    if (saved != true) return;
+    await _loadHistory();
+    Get.snackbar(
+      'Saved ✅',
+      'Chicks purchase update ho gaya!',
+      backgroundColor: Colors.green,
+      colorText: Colors.white,
+    );
+  }
+
   // ✅ NEW: Farmer Allocation / Private Buyer summary row (Feed/Medicine
   // jaisa hi look) — tap karke filtered sub-list khulti hai.
   Widget _allocSummaryNavRow({
@@ -2761,13 +3999,37 @@ class _ChicksHistoryScreenState extends State<ChicksHistoryScreen>
                                         ],
                                       ),
                                     ),
-                                    Text(
-                                      '₹${purchase.totalAmount.toStringAsFixed(2)}',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 15,
-                                        color: Colors.orange.shade900,
-                                      ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          '₹${purchase.totalAmount.toStringAsFixed(2)}',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 15,
+                                            color: Colors.orange.shade900,
+                                          ),
+                                        ),
+                                        // ✅ NEW: Purchase edit (date bhi)
+                                        PermissionGate(
+                                          moduleId: 'chicksPurchaseEntry',
+                                          action: 'edit',
+                                          child: IconButton(
+                                            icon: Icon(
+                                              Icons.edit_rounded,
+                                              size: 20,
+                                              color: Colors.blue.shade700,
+                                            ),
+                                            tooltip: 'Purchase edit karo',
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            onPressed: () =>
+                                                _showEditPurchaseDialog(
+                                                  purchase,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
@@ -3301,6 +4563,257 @@ Future<List<Map<String, dynamic>>> ensureFeedStockMigrated() async {
   return stock;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// 📦 FEED SIZE-WISE STOCK (derived — koi naya stock field save nahi hota)
+// ═══════════════════════════════════════════════════════════════════════════
+class FeedSizeStock {
+  final Map<double, double> sized; // kgPerBag -> bacha bags
+  final double unsized; // "Size nahi pata" (purana) bags
+  const FeedSizeStock(this.sized, this.unsized);
+
+  double get totalKg => sized.entries.fold(0.0, (a, e) => a + e.key * e.value);
+
+  /// Is kg-size ka allocate-able stock (size ka apna + purane unsized bags).
+  double availFor(double kg) => (sized[kg] ?? 0.0) + unsized;
+
+  List<double> get kgsWithStock {
+    final l = sized.keys.where((k) => (sized[k] ?? 0) > 0).toList();
+    l.sort((a, b) => b.compareTo(a));
+    return l;
+  }
+
+  String defaultKgText() {
+    double? best;
+    for (final k in kgsWithStock) {
+      if (best == null || sized[k]! > sized[best]!) best = k;
+    }
+    return (best ?? 50.0).toStringAsFixed(1);
+  }
+
+  String describe() {
+    final parts = <String>[
+      for (final k in kgsWithStock)
+        '${feedFmtQty(k)} kg × ${feedFmtQty(sized[k]!)} bag',
+      if (unsized > 0) 'Size nahi pata × ${feedFmtQty(unsized)} bag',
+    ];
+    return parts.isEmpty ? 'koi nahi' : parts.join(' • ');
+  }
+}
+
+FeedSizeStock computeFeedSizeStock(Map entry) {
+  final purchased = <double, double>{};
+  double sizedPurchased = 0.0;
+  for (final p in ((entry['purchaseHistory'] as List?) ?? [])) {
+    final sz = (p as Map)['sizes'];
+    if (sz is List) {
+      for (final z in sz) {
+        final kg = stockNum((z as Map)['kgPerBag']);
+        final b = stockNum(z['bags']);
+        if (kg > 0 && b > 0) {
+          purchased[kg] = (purchased[kg] ?? 0.0) + b;
+          sizedPurchased += b;
+        }
+      }
+    }
+  }
+  double unsized = stockNum(entry['totalBags']) - sizedPurchased;
+  if (unsized < 0) unsized = 0.0;
+
+  final out = <double, double>{};
+  double extra = 0.0; // jis outflow ki size match nahi hui
+  void take(dynamic m) {
+    final q = stockNum((m as Map)['qty']);
+    final kg = stockNum(m['kgPerBag']);
+    if (kg > 0 && purchased.containsKey(kg)) {
+      out[kg] = (out[kg] ?? 0.0) + q;
+    } else {
+      extra += q;
+    }
+  }
+
+  for (final a in ((entry['allocations'] as List?) ?? [])) {
+    take(a);
+  }
+  for (final sale in ((entry['privateSales'] as List?) ?? [])) {
+    take(sale);
+  }
+
+  final sized = <double, double>{};
+  purchased.forEach((kg, b) {
+    double left = b - (out[kg] ?? 0.0);
+    if (left < 0) {
+      extra += -left;
+      left = 0.0;
+    }
+    sized[kg] = left;
+  });
+
+  // Unsized outflow pehle purane "size nahi pata" bags se kato
+  final double fromUnsized = extra < unsized ? extra : unsized;
+  unsized -= fromUnsized;
+  extra -= fromUnsized;
+  if (extra > 0) {
+    final keys = sized.keys.toList()..sort((a, b) => b.compareTo(a));
+    for (final k in keys) {
+      if (extra <= 0) break;
+      final t = sized[k]! < extra ? sized[k]! : extra;
+      sized[k] = sized[k]! - t;
+      extra -= t;
+    }
+  }
+  return FeedSizeStock(sized, unsized);
+}
+
+/// ✅ NEW: Farmer se wapas aaya (return) feed — khula KG me, type ke andar.
+double feedReturnAvailable(Map entry) {
+  double inKg = 0.0;
+  for (final r in ((entry['returns'] as List?) ?? [])) {
+    inKg += stockNum((r as Map)['kg']);
+  }
+  double outKg = 0.0;
+  for (final a in ((entry['returnAllocations'] as List?) ?? [])) {
+    outKg += stockNum((a as Map)['kg']);
+  }
+  final d = inKg - outKg;
+  return d > 0 ? d : 0.0;
+}
+
+/// Return feed ki cost: type ka average cost per bag ÷ average KG per bag.
+double feedCostPerKg(Map entry) {
+  final double avgBag = stockNum(entry['weightedAvgCost']);
+  double kgSum = 0.0, bagSum = 0.0;
+  for (final p in ((entry['purchaseHistory'] as List?) ?? [])) {
+    final sz = (p as Map)['sizes'];
+    if (sz is List) {
+      for (final z in sz) {
+        final kg = stockNum((z as Map)['kgPerBag']);
+        final bg = stockNum(z['bags']);
+        if (kg > 0 && bg > 0) {
+          kgSum += kg * bg;
+          bagSum += bg;
+        }
+      }
+    }
+  }
+  final double avgKgPerBag = bagSum > 0 ? kgSum / bagSum : 50.0;
+  return avgKgPerBag > 0 ? avgBag / avgKgPerBag : 0.0;
+}
+
+/// Stock screen: "• 2875 kg" (size-wise purchase na ho to khali).
+String feedTotalKgText(Map entry) {
+  final st = computeFeedSizeStock(entry);
+  if (st.sized.isEmpty) return '';
+  return '• ${feedFmtQty(st.totalKg)} kg';
+}
+
+/// Stock screen: har bag size ki line — "50 kg bag | 40 bag | 2000 kg".
+Widget feedSizeStockLines(Map entry, MaterialColor c) {
+  final st = computeFeedSizeStock(entry);
+  final double retKg = feedReturnAvailable(entry);
+  final kgs = st.kgsWithStock;
+  if ((st.sized.isEmpty || (kgs.isEmpty && st.unsized <= 0)) && retKg <= 0) {
+    return const SizedBox.shrink();
+  }
+  Widget line(String a, String b, String d, {bool bold = true}) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(
+      children: [
+        Expanded(
+          flex: 5,
+          child: Text(
+            a,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+              color: c.shade800,
+            ),
+          ),
+        ),
+        Expanded(flex: 3, child: Text(b, style: const TextStyle(fontSize: 12))),
+        Expanded(
+          flex: 3,
+          child: Text(
+            d,
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: c.shade700,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+  return Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Divider(height: 1, color: c.shade100),
+        for (final k in kgs)
+          line(
+            '${feedFmtQty(k)} kg bag',
+            '${feedFmtQty(st.sized[k]!)} bag',
+            '${feedFmtQty(k * st.sized[k]!)} kg',
+          ),
+        if (st.sized.isNotEmpty && st.unsized > 0)
+          line(
+            'Size nahi pata (purana)',
+            '${feedFmtQty(st.unsized)} bag',
+            '—',
+            bold: false,
+          ),
+        if (retKg > 0)
+          line('↩️ Return Feed (khula)', '', '${feedFmtQty(retKg)} kg'),
+      ],
+    ),
+  );
+}
+
+/// Feed Purchase screen: sirf kharida ka breakup (kitne kg ke kitne bag).
+Widget feedPurchaseSizeChips(Map entry) {
+  final purchased = <double, double>{};
+  double sizedBags = 0.0;
+  for (final p in ((entry['purchaseHistory'] as List?) ?? [])) {
+    final sz = (p as Map)['sizes'];
+    if (sz is List) {
+      for (final z in sz) {
+        final kg = stockNum((z as Map)['kgPerBag']);
+        final b = stockNum(z['bags']);
+        if (kg > 0 && b > 0) {
+          purchased[kg] = (purchased[kg] ?? 0.0) + b;
+          sizedBags += b;
+        }
+      }
+    }
+  }
+  if (purchased.isEmpty) return const SizedBox.shrink();
+  final kgs = purchased.keys.toList()..sort((a, b) => b.compareTo(a));
+  final double legacy = stockNum(entry['totalBags']) - sizedBags;
+  Widget chip(String t) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(6),
+      border: Border.all(color: Colors.blue.shade100),
+    ),
+    child: Text(t, style: TextStyle(fontSize: 11, color: Colors.blue.shade900)),
+  );
+  return Padding(
+    padding: const EdgeInsets.only(top: 4, bottom: 2),
+    child: Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        for (final k in kgs)
+          chip('${feedFmtQty(k)} kg × ${feedFmtQty(purchased[k]!)} bag'),
+        if (legacy > 0) chip('Size nahi pata × ${feedFmtQty(legacy)} bag'),
+      ],
+    ),
+  );
+}
+
 double computeFeedRemaining(Map<String, dynamic> feedType) {
   final double total = (feedType['totalBags'] as num?)?.toDouble() ?? 0.0;
   double allocated = 0.0;
@@ -3326,6 +4839,7 @@ Future<void> recordFeedPrivateSale({
   required double paidAmount,
   String addedByName = '',
   String addedByRole = '',
+  double kgPerBag = 0.0, // ✅ NEW: optional bag size
 }) async {
   List<Map<String, dynamic>> stock = await ensureFeedStockMigrated();
   final idx = stock.indexWhere((s) => s['id'] == feedTypeId);
@@ -3341,9 +4855,266 @@ Future<void> recordFeedPrivateSale({
     'date': DateTime.now().toIso8601String(),
     'addedByName': addedByName,
     'addedByRole': addedByRole,
+    if (kgPerBag > 0) 'kgPerBag': kgPerBag,
   });
   stock[idx]['privateSales'] = sales;
   await CompanyStore.instance.saveJsonList('feedStockList', stock);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 🌾 FEED BAG-SIZE ROWS — ek type me alag-alag bag size (10×50kg, 15×25kg...)
+// ═══════════════════════════════════════════════════════════════════════════
+String feedFmtQty(double v) =>
+    v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+
+String feedFmtExact(double v) =>
+    v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
+
+class FeedSizeRow {
+  final TextEditingController bags;
+  final TextEditingController kg;
+  final TextEditingController rate;
+  FeedSizeRow({String bags = '', String kg = '50', String rate = ''})
+    : bags = TextEditingController(text: bags),
+      kg = TextEditingController(text: kg),
+      rate = TextEditingController(text: rate);
+
+  double get bagsV => double.tryParse(bags.text.trim()) ?? 0.0;
+  double get kgV => double.tryParse(kg.text.trim()) ?? 0.0;
+  double get rateV => double.tryParse(rate.text.trim()) ?? 0.0;
+  double get totalKg => bagsV * kgV;
+  double get amount => bagsV * rateV;
+
+  void dispose() {
+    bags.dispose();
+    kg.dispose();
+    rate.dispose();
+  }
+}
+
+class FeedSizeGroup {
+  final List<FeedSizeRow> rows;
+  FeedSizeGroup({List<FeedSizeRow>? rows}) : rows = rows ?? [FeedSizeRow()];
+
+  /// Purchase-history entry se rows banao (purani entry = ek row, KG khali).
+  factory FeedSizeGroup.fromHistory(Map raw) {
+    final s = raw['sizes'];
+    if (s is List && s.isNotEmpty) {
+      return FeedSizeGroup(
+        rows: s.map<FeedSizeRow>((e) {
+          final m = e as Map;
+          return FeedSizeRow(
+            bags: feedFmtExact(stockNum(m['bags'])),
+            kg: feedFmtExact(stockNum(m['kgPerBag'])),
+            rate: feedFmtExact(stockNum(m['rate'])),
+          );
+        }).toList(),
+      );
+    }
+    return FeedSizeGroup(
+      rows: [
+        FeedSizeRow(
+          bags: feedFmtExact(stockNum(raw['bags'])),
+          kg: '',
+          rate: feedFmtExact(stockNum(raw['perBagPrice'])),
+        ),
+      ],
+    );
+  }
+
+  double get totalBags => rows.fold(0.0, (a, r) => a + r.bagsV);
+  double get totalKg => rows.fold(0.0, (a, r) => a + r.totalKg);
+  double get totalAmount => rows.fold(0.0, (a, r) => a + r.amount);
+
+  /// Sirf wo rows jinme bags > 0 hain.
+  List<Map<String, dynamic>> toSizes() => [
+    for (final r in rows)
+      if (r.bagsV > 0) {'bags': r.bagsV, 'kgPerBag': r.kgV, 'rate': r.rateV},
+  ];
+
+  String? validate({bool requireKg = true}) {
+    for (final r in rows) {
+      if (r.bagsV <= 0) continue;
+      if (r.rate.text.trim().isEmpty || r.rateV < 0) {
+        return 'Jis row me bags hain, uska Rate/bag bharo.';
+      }
+      if (requireKg && r.kgV <= 0) {
+        return 'Jis row me bags hain, uska KG/bag bharo.';
+      }
+    }
+    return null;
+  }
+
+  void dispose() {
+    for (final r in rows) {
+      r.dispose();
+    }
+  }
+}
+
+class FeedSizeSection extends StatelessWidget {
+  final String emoji;
+  final String label;
+  final MaterialColor color;
+  final FeedSizeGroup group;
+  final VoidCallback onChanged;
+  const FeedSizeSection({
+    super.key,
+    required this.emoji,
+    required this.label,
+    required this.color,
+    required this.group,
+    required this.onChanged,
+  });
+
+  InputDecoration _dec(String label) => InputDecoration(
+    labelText: label,
+    isDense: true,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final numKb = const TextInputType.numberWithOptions(decimal: true);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.shade300, width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '$emoji $label',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: color.shade800,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: color.shade50,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '₹${group.totalAmount.toStringAsFixed(2)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: color.shade800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (final r in group.rows)
+            Padding(
+              key: ObjectKey(r),
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 10,
+                    child: TextField(
+                      controller: r.bags,
+                      keyboardType: numKb,
+                      onChanged: (_) => onChanged(),
+                      decoration: _dec('Bags'),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 10,
+                    child: TextField(
+                      controller: r.kg,
+                      keyboardType: numKb,
+                      onChanged: (_) => onChanged(),
+                      decoration: _dec('KG/bag'),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 12,
+                    child: TextField(
+                      controller: r.rate,
+                      keyboardType: numKb,
+                      onChanged: (_) => onChanged(),
+                      decoration: _dec('Rate/bag ₹'),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 36,
+                    child: group.rows.length > 1
+                        ? IconButton(
+                            padding: EdgeInsets.zero,
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 20,
+                              color: Colors.red.shade600,
+                            ),
+                            onPressed: () {
+                              group.rows.remove(r);
+                              WidgetsBinding.instance.addPostFrameCallback(
+                                (_) => r.dispose(),
+                              );
+                              onChanged();
+                            },
+                          )
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: color.shade700,
+              side: BorderSide(color: color.shade300),
+              visualDensity: VisualDensity.compact,
+            ),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('Aur bag size jodo'),
+            onPressed: () {
+              group.rows.add(FeedSizeRow());
+              onChanged();
+            },
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '${feedFmtQty(group.totalBags)} bags • ${feedFmtQty(group.totalKg)} kg',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black87,
+                ),
+              ),
+              Text(
+                '₹${group.totalAmount.toStringAsFixed(2)}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Feed purchase add karo — Medicine ke `addOrUpdateMedicinePurchase` jaisa
@@ -3356,6 +5127,7 @@ Future<void> addOrUpdateFeedPurchase({
   String addedByName = '',
   String addedByRole = '',
   DateTime? purchaseDate, // ✅ NEW
+  List<Map<String, dynamic>>? sizes, // ✅ NEW: bag-size rows
 }) async {
   final DateTime effectiveDate = purchaseDate ?? DateTime.now(); // ✅ NEW
   List<Map<String, dynamic>> stock = await ensureFeedStockMigrated();
@@ -3379,6 +5151,7 @@ Future<void> addOrUpdateFeedPurchase({
     'date': effectiveDate.toIso8601String(), // ✅ CHANGED: use selected date
     'addedByName': addedByName,
     'addedByRole': addedByRole,
+    if (sizes != null && sizes.isNotEmpty) 'sizes': sizes,
   });
   entry['purchaseHistory'] = hist;
   stock[idx] = entry;
@@ -3648,6 +5421,7 @@ class _FeedRunningStockCard extends StatelessWidget {
                           color: Colors.black54,
                         ),
                       ),
+                      feedPurchaseSizeChips(feedType),
                       Text(
                         'Bacha: ${remaining.toStringAsFixed(0)} bag',
                         style: TextStyle(
@@ -3658,6 +5432,15 @@ class _FeedRunningStockCard extends StatelessWidget {
                               : Colors.grey,
                         ),
                       ),
+                      if (feedReturnAvailable(feedType) > 0)
+                        Text(
+                          '↩️ Return Feed (khula): ${feedFmtQty(feedReturnAvailable(feedType))} kg',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.teal.shade700,
+                          ),
+                        ),
                       if (avgCost > 0)
                         Text(
                           'Avg Cost: ₹${avgCost.toStringAsFixed(2)} / bag',
@@ -3826,9 +5609,36 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
   );
 
   // ✅ FIX: New controllers for per‑type kg per bag
-  final starterKgPerBagCtrl = TextEditingController(text: '50.0');
-  final growerKgPerBagCtrl = TextEditingController(text: '50.0');
-  final finisherKgPerBagCtrl = TextEditingController(text: '50.0');
+  Map<String, dynamic> feedEntryFor(String id) =>
+      feedStock.firstWhere((s) => s['id'] == id, orElse: () => {});
+  double retAvailFor(String id) {
+    final e = feedEntryFor(id);
+    return e.isEmpty ? 0.0 : feedReturnAvailable(e);
+  }
+
+  double retCostFor(String id) {
+    final e = feedEntryFor(id);
+    return e.isEmpty ? 0.0 : feedCostPerKg(e);
+  }
+
+  final starterRetCtrl = TextEditingController();
+  final growerRetCtrl = TextEditingController();
+  final finisherRetCtrl = TextEditingController();
+
+  FeedSizeStock sizeStockFor(String id) {
+    final e = feedStock.firstWhere((s) => s['id'] == id, orElse: () => {});
+    return e.isEmpty ? const FeedSizeStock({}, 0.0) : computeFeedSizeStock(e);
+  }
+
+  final starterKgPerBagCtrl = TextEditingController(
+    text: sizeStockFor('starter').defaultKgText(),
+  );
+  final growerKgPerBagCtrl = TextEditingController(
+    text: sizeStockFor('grower').defaultKgText(),
+  );
+  final finisherKgPerBagCtrl = TextEditingController(
+    text: sizeStockFor('finisher').defaultKgText(),
+  );
 
   return showDialog<bool>(
     context: context,
@@ -3882,6 +5692,35 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                           label: 'Allocation Date',
                           onChanged: (d) =>
                               setModalState(() => selectedAllocDate = d),
+                        ),
+                        Builder(
+                          builder: (_) {
+                            final lines = feedAddShortageLines(feedStock, {
+                              'starter':
+                                  double.tryParse(starterQtyCtrl.text.trim()) ??
+                                  0.0,
+                              'grower':
+                                  double.tryParse(growerQtyCtrl.text.trim()) ??
+                                  0.0,
+                              'finisher':
+                                  double.tryParse(
+                                    finisherQtyCtrl.text.trim(),
+                                  ) ??
+                                  0.0,
+                            }, selectedAllocDate);
+                            if (lines.isEmpty) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Text(
+                                '⛔ Is date tak maal kam hai: ${lines.length} type mein. Save par warning aayegi.',
+                                style: TextStyle(
+                                  color: Colors.red.shade800,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            );
+                          },
                         ),
                         const SizedBox(height: 16),
                         TextField(
@@ -3984,6 +5823,10 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                           availS,
                           avgCostFor('starter'),
                           setModalState,
+                          sizeStock: sizeStockFor('starter'),
+                          retKgCtrl: starterRetCtrl,
+                          retAvail: retAvailFor('starter'),
+                          retCostPerKg: retCostFor('starter'),
                         ),
                         _feedAllocInput(
                           'Grower',
@@ -3993,6 +5836,10 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                           availG,
                           avgCostFor('grower'),
                           setModalState,
+                          sizeStock: sizeStockFor('grower'),
+                          retKgCtrl: growerRetCtrl,
+                          retAvail: retAvailFor('grower'),
+                          retCostPerKg: retCostFor('grower'),
                         ),
                         _feedAllocInput(
                           'Finisher',
@@ -4002,6 +5849,10 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                           availF,
                           avgCostFor('finisher'),
                           setModalState,
+                          sizeStock: sizeStockFor('finisher'),
+                          retKgCtrl: finisherRetCtrl,
+                          retAvail: retAvailFor('finisher'),
+                          retCostPerKg: retCostFor('finisher'),
                         ),
                       ],
                     ),
@@ -4032,7 +5883,29 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                           );
                           return;
                         }
-                        if (sQty <= 0 && gQty <= 0 && fQty <= 0) {
+                        final double rS =
+                            double.tryParse(starterRetCtrl.text.trim()) ?? 0.0;
+                        final double rG =
+                            double.tryParse(growerRetCtrl.text.trim()) ?? 0.0;
+                        final double rF =
+                            double.tryParse(finisherRetCtrl.text.trim()) ?? 0.0;
+                        if (rS > retAvailFor('starter') ||
+                            rG > retAvailFor('grower') ||
+                            rF > retAvailFor('finisher')) {
+                          Get.snackbar(
+                            'Error',
+                            'Return feed available KG se zyada nahi de sakte.',
+                            backgroundColor: Colors.red,
+                            colorText: Colors.white,
+                          );
+                          return;
+                        }
+                        if (sQty <= 0 &&
+                            gQty <= 0 &&
+                            fQty <= 0 &&
+                            rS <= 0 &&
+                            rG <= 0 &&
+                            rF <= 0) {
                           Get.snackbar(
                             'Error',
                             'Kam se kam ek type ki quantity bharein.',
@@ -4187,6 +6060,90 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                           }
                         }
 
+                        // ✅ NEW: Date-wise stock kam ho to STRONG warning
+                        {
+                          final freshStock = await ensureFeedStockMigrated();
+                          final shortLines = feedAddShortageLines(freshStock, {
+                            'starter': sQty,
+                            'grower': gQty,
+                            'finisher': fQty,
+                          }, selectedAllocDate);
+                          if (shortLines.isNotEmpty) {
+                            if (!context.mounted) return;
+                            final bool goAhead = await confirmStockShortage(
+                              context: context,
+                              lines: shortLines,
+                            );
+                            if (!goAhead) return;
+                          }
+                        }
+
+                        // ✅ NEW: Bag-size ke hisaab se stock check
+                        {
+                          final fs = await ensureFeedStockMigrated();
+                          final Map<String, TextEditingController> kgIn = {
+                            'starter': starterKgPerBagCtrl,
+                            'grower': growerKgPerBagCtrl,
+                            'finisher': finisherKgPerBagCtrl,
+                          };
+                          final Map<String, double> qIn = {
+                            'starter': sQty,
+                            'grower': gQty,
+                            'finisher': fQty,
+                          };
+                          for (final id in kFeedTypeIds) {
+                            final rk =
+                                double.tryParse(
+                                  (id == 'starter'
+                                          ? starterRetCtrl
+                                          : id == 'grower'
+                                          ? growerRetCtrl
+                                          : finisherRetCtrl)
+                                      .text
+                                      .trim(),
+                                ) ??
+                                0.0;
+                            if (rk > 0) {
+                              final e0 = fs.firstWhere(
+                                (x) => x['id'] == id,
+                                orElse: () => {},
+                              );
+                              if (e0.isEmpty || rk > feedReturnAvailable(e0)) {
+                                Get.snackbar(
+                                  'Error',
+                                  '${kFeedTypeNames[id] ?? id}: return feed itna available nahi hai.',
+                                  backgroundColor: Colors.red,
+                                  colorText: Colors.white,
+                                );
+                                return;
+                              }
+                            }
+                            final q = qIn[id] ?? 0.0;
+                            if (q <= 0) continue;
+                            final ent = fs.firstWhere(
+                              (x) => x['id'] == id,
+                              orElse: () => {},
+                            );
+                            if (ent.isEmpty) continue;
+                            final st = computeFeedSizeStock(ent);
+                            if (st.sized.isEmpty) continue;
+                            final double kg =
+                                double.tryParse(kgIn[id]!.text.trim()) ?? 50.0;
+                            final double a = st.availFor(kg);
+                            if (q > a) {
+                              Get.snackbar(
+                                'Bag Size Check Karo ⚠️',
+                                '${kFeedTypeNames[id] ?? id}: ${feedFmtQty(kg)} kg size ke sirf ${feedFmtQty(a)} bag bache hain. Sahi size chuno.',
+                                backgroundColor: Colors.red,
+                                colorText: Colors.white,
+                                snackPosition: SnackPosition.BOTTOM,
+                                margin: const EdgeInsets.all(15),
+                              );
+                              return;
+                            }
+                          }
+                        }
+
                         final String allocatedByRole =
                             await SessionService.currentRole ?? 'Owner';
                         final String allocatedByName =
@@ -4226,7 +6183,10 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                               final double totalFeedKgCalc =
                                   (sQty * sKgPerBag) +
                                   (gQty * gKgPerBag) +
-                                  (fQty * fKgPerBag);
+                                  (fQty * fKgPerBag) +
+                                  rS +
+                                  rG +
+                                  rF;
 
                               b['dailyEntries'] ??= [];
                               b['dailyEntries'].add({
@@ -4242,6 +6202,8 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                                 'feedGrowerKgPerBag': gKgPerBag,
                                 'feedFinisherKgPerBag': fKgPerBag,
                                 'feedTotalKg': totalFeedKgCalc,
+                                if (rS + rG + rF > 0)
+                                  'feedReturnKg': rS + rG + rF,
                                 'remainingFeed': '0',
                                 'enteredBy': allocatedByRole,
                                 'timestamp': now.toIso8601String(),
@@ -4268,6 +6230,12 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                           'grower': growerRateCtrl,
                           'finisher': finisherRateCtrl,
                         };
+                        final Map<String, TextEditingController> kgCtrlByType =
+                            {
+                              'starter': starterKgPerBagCtrl,
+                              'grower': growerKgPerBagCtrl,
+                              'finisher': finisherKgPerBagCtrl,
+                            };
                         for (final id in kFeedTypeIds) {
                           final qty = qtyByType[id] ?? 0.0;
                           if (qty <= 0) continue;
@@ -4282,6 +6250,11 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                             'farmerId': selectedFarmerId,
                             'batchId': linkedBatchId,
                             'qty': qty,
+                            'kgPerBag':
+                                double.tryParse(
+                                  kgCtrlByType[id]!.text.trim(),
+                                ) ??
+                                50.0,
                             'rate':
                                 double.tryParse(rateByType[id]!.text) ?? 0.0,
                             'costAtAllocation':
@@ -4293,6 +6266,40 @@ Future<bool?> _showFeedAllocateToFarmerDialog(
                             'allocatedByRole': allocatedByRole,
                           });
                           stock[idx]['allocations'] = allocs;
+                        }
+                        // ✅ NEW: Return feed (khula KG) allocation — alag list
+                        final Map<String, double> retByType = {
+                          'starter': rS,
+                          'grower': rG,
+                          'finisher': rF,
+                        };
+                        for (final id in kFeedTypeIds) {
+                          final rk = retByType[id] ?? 0.0;
+                          if (rk <= 0) continue;
+                          final idx = stock.indexWhere((s) => s['id'] == id);
+                          if (idx == -1) continue;
+                          final double kgBag =
+                              double.tryParse(kgCtrlByType[id]!.text.trim()) ??
+                              50.0;
+                          final double ratePerKg =
+                              (double.tryParse(rateByType[id]!.text) ?? 0.0) /
+                              (kgBag > 0 ? kgBag : 50.0);
+                          final ra =
+                              (stock[idx]['returnAllocations'] as List?) ?? [];
+                          ra.add({
+                            'id': '$groupId-$id-ret',
+                            'groupId': groupId,
+                            'farmerName': farmerName,
+                            'farmerId': selectedFarmerId,
+                            'batchId': linkedBatchId,
+                            'kg': rk,
+                            'ratePerKg': ratePerKg,
+                            'costPerKg': feedCostPerKg(stock[idx]),
+                            'allocatedOn': allocDate,
+                            'allocatedByName': allocatedByName,
+                            'allocatedByRole': allocatedByRole,
+                          });
+                          stock[idx]['returnAllocations'] = ra;
                         }
                         await CompanyStore.instance.saveJsonList(
                           'feedStockList',
@@ -4350,11 +6357,23 @@ Widget _feedAllocInput(
   TextEditingController kgPerBagCtrl, // ✅ FIX: added
   double avail,
   double purchaseRatePerBag,
-  StateSetter setModalState,
-) {
+  StateSetter setModalState, {
+  FeedSizeStock? sizeStock,
+  TextEditingController? retKgCtrl,
+  double retAvail = 0.0,
+  double retCostPerKg = 0.0,
+}) {
   double qty = double.tryParse(qtyCtrl.text) ?? 0.0;
   double billingRate = double.tryParse(rateCtrl.text) ?? 0.0;
   bool isOver = qty > avail;
+  final double kgV = double.tryParse(kgPerBagCtrl.text.trim()) ?? 0.0;
+  final bool sizeAware = sizeStock != null && sizeStock.sized.isNotEmpty;
+  final double sizeAvail = sizeAware ? sizeStock!.availFor(kgV) : 0.0;
+  final bool sizeOver = sizeAware && qty > 0 && qty <= avail && qty > sizeAvail;
+  final double retKgV = double.tryParse(retKgCtrl?.text.trim() ?? '') ?? 0.0;
+  final bool retOver = retKgV > retAvail;
+  final double retRatePerKg = billingRate / (kgV > 0 ? kgV : 50.0);
+  final double retProfit = retKgV * (retRatePerKg - retCostPerKg);
   double totalCost = qty * purchaseRatePerBag;
   double totalBilling = qty * billingRate;
   double profit = totalBilling - totalCost;
@@ -4450,6 +6469,48 @@ Widget _feedAllocInput(
             isDense: true,
           ),
         ),
+        if (sizeAware) ...[
+          const SizedBox(height: 6),
+          Text(
+            'Size-wise bacha: ${sizeStock!.describe()}',
+            style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+          ),
+          if (sizeOver)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                '⛔ ${feedFmtQty(kgV)} kg size ke sirf ${feedFmtQty(sizeAvail)} bag bache hain.',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.red.shade700,
+                ),
+              ),
+            ),
+        ],
+        if (retAvail > 0 && retKgCtrl != null) ...[
+          const SizedBox(height: 10),
+          TextField(
+            controller: retKgCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (_) => setModalState(() {}),
+            decoration: InputDecoration(
+              labelText: '↩️ Return Feed se (KG)',
+              hintText: 'Available: ${feedFmtQty(retAvail)} kg',
+              helperText: 'Return feed bacha hai: ${feedFmtQty(retAvail)} kg',
+              isDense: true,
+              errorText: retOver ? 'Max ${feedFmtQty(retAvail)} kg' : null,
+            ),
+          ),
+          if (retKgV > 0 && !retOver)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Rate ₹${retRatePerKg.toStringAsFixed(2)}/kg • Cost ₹${retCostPerKg.toStringAsFixed(2)}/kg • Profit ₹${retProfit.toStringAsFixed(0)} (sirf is allocation me gina jayega)',
+                style: TextStyle(fontSize: 11, color: Colors.teal.shade800),
+              ),
+            ),
+        ],
         // Profit / Loss mini widget (only if hasCalc)
         if (hasCalc) ...[
           const SizedBox(height: 10),
@@ -4540,11 +6601,14 @@ class _FeedPurchaseHistoryScreenState extends State<FeedPurchaseHistoryScreen>
       (s) => s['id'] == widget.feedTypeId,
       orElse: () => {},
     );
-    final hist = List<Map<String, dynamic>>.from(
-      ((entry['purchaseHistory'] as List?) ?? []).map(
-        (e) => Map<String, dynamic>.from(e as Map),
-      ),
-    );
+    // ✅ NEW: storage ka asli index '_idx' (sorted list se edit ke liye)
+    final List<Map<String, dynamic>> hist = [];
+    final rawHist = (entry['purchaseHistory'] as List?) ?? [];
+    for (int hi = 0; hi < rawHist.length; hi++) {
+      final m = Map<String, dynamic>.from(rawHist[hi] as Map);
+      m['_idx'] = hi;
+      hist.add(m);
+    }
     hist.sort(
       (a, b) =>
           (b['date'] ?? '').toString().compareTo((a['date'] ?? '').toString()),
@@ -4559,6 +6623,364 @@ class _FeedPurchaseHistoryScreenState extends State<FeedPurchaseHistoryScreen>
         _isLoading = false;
       });
     }
+  }
+
+  // ✅ NEW: Feed purchase edit — full-screen form (Company, Date, Bags, Rate).
+  // Save par is type ka totalBags aur weightedAvgCost dobara nikalte hain.
+  Future<void> _showEditPurchase(Map<String, dynamic> h) async {
+    final int srcIdx = (h['_idx'] as int?) ?? -1;
+    final stock0 = await ensureFeedStockMigrated();
+    final int tIdx0 = stock0.indexWhere((s) => s['id'] == widget.feedTypeId);
+    if (tIdx0 == -1) return;
+    final entry0 = stock0[tIdx0];
+    final purchases0 = (entry0['purchaseHistory'] as List?) ?? [];
+    if (srcIdx < 0 || srcIdx >= purchases0.length) {
+      Get.snackbar(
+        'Error ⚠️',
+        'Ye purchase nahi mila. Screen refresh karke dobara try karo.',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    final Map raw = purchases0[srcIdx] as Map;
+    final double oldBags = stockNum(raw['bags']);
+    final double oldPrice = stockNum(raw['perBagPrice']);
+    final String rawId = raw['id']?.toString() ?? '';
+    final DateTime? originalDate = parseFlexibleDate(raw['date']?.toString());
+
+    // Is type ka allocate + private sale — total isse kam nahi ho sakta
+    double usedBags = 0.0;
+    for (final a in ((entry0['allocations'] as List?) ?? [])) {
+      usedBags += stockNum((a as Map)['qty']);
+    }
+    for (final sale in ((entry0['privateSales'] as List?) ?? [])) {
+      usedBags += stockNum((sale as Map)['qty']);
+    }
+    final double otherBags = stockNum(entry0['totalBags']) - oldBags;
+    final double minBags = (usedBags - otherBags) > 0
+        ? (usedBags - otherBags)
+        : 0.0;
+    final String typeName =
+        kFeedTypeNames[widget.feedTypeId] ?? widget.feedTypeId;
+    final String typeEmoji = kFeedTypeEmoji[widget.feedTypeId] ?? '🌾';
+
+    final companyCtrl = TextEditingController(
+      text: raw['company']?.toString() ?? '',
+    );
+    final group = FeedSizeGroup.fromHistory(raw);
+    final bool hadSizes =
+        raw['sizes'] is List && (raw['sizes'] as List).isNotEmpty;
+    DateTime pickedDate = originalDate ?? DateTime.now();
+    bool dateTouched = false;
+
+    final bool? saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => Dialog.fullscreen(
+        child: StatefulBuilder(
+          builder: (dialogCtx, setModalState) {
+            final double bags = group.totalBags;
+            final double total = group.totalAmount;
+            final double price = bags > 0 ? total / bags : 0.0;
+            final bool belowMin = bags < minBags;
+
+            // Live: naya date/bags se stock kam padega?
+            final Map<String, dynamic> newP = {
+              'date': mergePickedDate(
+                pickedDate,
+                originalDate,
+              ).toIso8601String(),
+              'bags': bags,
+            };
+            final before = findStockShortage(buildFeedEvents(entry0));
+            final after = findStockShortage(
+              buildFeedEvents(
+                entry0,
+                replacePurchaseIndex: srcIdx,
+                newPurchase: newP,
+              ),
+            );
+            final bool worse = isWorseShortage(before, after);
+
+            return Scaffold(
+              backgroundColor: const Color(0xFFF9FBF9),
+              appBar: AppBar(
+                backgroundColor: Colors.blue.shade700,
+                elevation: 0,
+                leading: IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white),
+                  onPressed: () => Navigator.pop(dialogCtx, false),
+                ),
+                title: Text(
+                  '✏️ Edit $typeName Purchase',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (usedBags > 0) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: belowMin
+                              ? Colors.red.shade50
+                              : Colors.blue.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: belowMin
+                                ? Colors.red.shade300
+                                : Colors.blue.shade200,
+                          ),
+                        ),
+                        child: Text(
+                          '${belowMin ? "⛔" : "ℹ️"} Is type ke ${usedBags.toStringAsFixed(0)} bag allocate/sale ho chuke hain. Is purchase ke bags kam se kam ${minBags.toStringAsFixed(0)} hone chahiye.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: belowMin
+                                ? Colors.red.shade800
+                                : Colors.blue.shade900,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    TextField(
+                      controller: companyCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Company Ka Naam *',
+                        prefixIcon: const Icon(Icons.business_rounded),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    buildDatePickerField(
+                      context: dialogCtx,
+                      selectedDate: pickedDate,
+                      label: 'Purchase Date',
+                      onChanged: (d) => setModalState(() {
+                        pickedDate = d;
+                        dateTouched = true;
+                      }),
+                    ),
+                    if (worse)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          '⛔ Is badlav se ${formatDMY(after!.date)} ko ${after.shortage.toStringAsFixed(0)} bag kam padega (us din allocation/sale ho chuki hai)!',
+                          style: TextStyle(
+                            color: Colors.red.shade800,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 20),
+                    FeedSizeSection(
+                      emoji: typeEmoji,
+                      label: '$typeName Feed',
+                      color: Colors.blue,
+                      group: group,
+                      onChanged: () => setModalState(() {}),
+                    ),
+                    const SizedBox(height: 20),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.shade700,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            '💰 Total',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            '₹${total.toStringAsFixed(2)}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 30),
+                  ],
+                ),
+              ),
+              bottomNavigationBar: Container(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                color: Colors.white,
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.green.shade700,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () async {
+                      if (companyCtrl.text.trim().isEmpty ||
+                          bags <= 0 ||
+                          price < 0) {
+                        Get.snackbar(
+                          'Sahi Value Daalein ⚠️',
+                          'Company ka naam aur bags (0 se zyada) bharna zaroori hai.',
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                          snackPosition: SnackPosition.BOTTOM,
+                          margin: const EdgeInsets.all(15),
+                        );
+                        return;
+                      }
+                      final String? sizeErr = group.validate(
+                        requireKg: hadSizes,
+                      );
+                      if (sizeErr != null) {
+                        Get.snackbar(
+                          'Bag Size Check Karo ⚠️',
+                          sizeErr,
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                          snackPosition: SnackPosition.BOTTOM,
+                          margin: const EdgeInsets.all(15),
+                        );
+                        return;
+                      }
+                      if (belowMin) {
+                        Get.snackbar(
+                          'Galti ⚠️',
+                          'Bags ${minBags.toStringAsFixed(0)} se kam nahi ho sakte — itna maal allocate/sale ho chuka hai.',
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                          snackPosition: SnackPosition.BOTTOM,
+                          margin: const EdgeInsets.all(15),
+                        );
+                        return;
+                      }
+                      if (worse && after != null) {
+                        final bool ok = await confirmStockShortage(
+                          context: dialogCtx,
+                          lines: [
+                            '$typeName: ${formatDMY(after.date)} ko ${after.shortage.toStringAsFixed(0)} bag kam padega — us din allocation/sale ho chuki hai, lekin maal tab tak aaya hi nahi dikhega.',
+                          ],
+                        );
+                        if (!ok) return;
+                      }
+
+                      // Fresh read + wahi record (index + id) confirm karo
+                      final stock1 = await ensureFeedStockMigrated();
+                      final int tIdx = stock1.indexWhere(
+                        (s) => s['id'] == widget.feedTypeId,
+                      );
+                      if (tIdx == -1) return;
+                      final entry = stock1[tIdx];
+                      final purchases =
+                          (entry['purchaseHistory'] as List?) ?? [];
+                      if (srcIdx >= purchases.length ||
+                          (rawId.isNotEmpty &&
+                              (purchases[srcIdx] as Map)['id']?.toString() !=
+                                  rawId)) {
+                        Get.snackbar(
+                          'Error ⚠️',
+                          'Data beech mein badal gaya. Screen refresh karke dobara try karo.',
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                        );
+                        return;
+                      }
+                      final Map p = purchases[srcIdx] as Map;
+                      final double curTotal = stockNum(entry['totalBags']);
+                      final double curAvg = stockNum(entry['weightedAvgCost']);
+                      final double oldB = stockNum(p['bags']);
+                      final double oldP = stockNum(p['perBagPrice']);
+                      final double newTotal = curTotal - oldB + bags;
+                      final double newValue =
+                          (curTotal * curAvg) - (oldB * oldP) + (bags * price);
+                      entry['totalBags'] = newTotal;
+                      entry['weightedAvgCost'] = (newTotal > 0 && newValue > 0)
+                          ? newValue / newTotal
+                          : 0.0;
+                      p['company'] = companyCtrl.text.trim();
+                      p['bags'] = bags;
+                      p['perBagPrice'] = price;
+                      final newSizes = group.toSizes();
+                      if (newSizes.isNotEmpty &&
+                          newSizes.every((z) => stockNum(z['kgPerBag']) > 0)) {
+                        p['sizes'] = newSizes;
+                      } else {
+                        p.remove('sizes');
+                      }
+                      if (dateTouched) {
+                        p['date'] = mergePickedDate(
+                          pickedDate,
+                          originalDate,
+                        ).toIso8601String();
+                      }
+                      p['editedOn'] = DateTime.now().toIso8601String();
+                      await CompanyStore.instance.saveJsonList(
+                        'feedStockList',
+                        stock1,
+                      );
+                      ActivityLogger.log(
+                        actionType: 'EDIT',
+                        module: 'Feed',
+                        message:
+                            '$typeName purchase edit hua: ${bags.toStringAsFixed(0)} bag @ ₹${price.toStringAsFixed(2)} "${companyCtrl.text.trim()}"'
+                            '${dateTouched ? " (date: ${formatDMY(pickedDate)})" : ""}',
+                      );
+                      if (!dialogCtx.mounted) return;
+                      Navigator.pop(dialogCtx, true);
+                    },
+                    child: const Text(
+                      'Save Changes',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+
+    companyCtrl.dispose();
+    group.dispose();
+    if (saved != true) return;
+    await _load();
+    Get.snackbar(
+      'Saved ✅',
+      'Feed purchase update ho gaya!',
+      backgroundColor: Colors.green,
+      colorText: Colors.white,
+    );
   }
 
   @override
@@ -4595,6 +7017,14 @@ class _FeedPurchaseHistoryScreenState extends State<FeedPurchaseHistoryScreen>
                 final double bags = (h['bags'] as num?)?.toDouble() ?? 0.0;
                 final double perBag =
                     (h['perBagPrice'] as num?)?.toDouble() ?? 0.0;
+                final List sizes = (h['sizes'] is List)
+                    ? (h['sizes'] as List)
+                    : const [];
+                double totalKgAll = 0.0;
+                for (final z in sizes) {
+                  totalKgAll +=
+                      stockNum((z as Map)['bags']) * stockNum(z['kgPerBag']);
+                }
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
                   padding: const EdgeInsets.all(14),
@@ -4616,23 +7046,78 @@ class _FeedPurchaseHistoryScreenState extends State<FeedPurchaseHistoryScreen>
                               fontSize: 14,
                             ),
                           ),
-                          Text(
-                            '₹${(bags * perBag).toStringAsFixed(2)}',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.blue.shade800,
-                            ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '₹${(bags * perBag).toStringAsFixed(2)}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.blue.shade800,
+                                ),
+                              ),
+                              // ✅ NEW: Purchase edit (date bhi)
+                              PermissionGate(
+                                moduleId: 'feedPurchaseEntry',
+                                action: 'edit',
+                                child: IconButton(
+                                  icon: Icon(
+                                    Icons.edit_rounded,
+                                    size: 20,
+                                    color: Colors.blue.shade700,
+                                  ),
+                                  tooltip: 'Purchase edit karo',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _showEditPurchase(h),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        '${bags.toStringAsFixed(0)} bag @ ₹${perBag.toStringAsFixed(2)}/bag',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.black54,
+                      if (sizes.isNotEmpty) ...[
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final z in sizes)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.blue.shade50,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${feedFmtQty(stockNum((z as Map)['bags']))} bags × ${feedFmtQty(stockNum(z['kgPerBag']))} kg @ ₹${feedFmtQty(stockNum(z['rate']))}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.blue.shade900,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Total: ${feedFmtQty(bags)} bags • ${feedFmtQty(totalKgAll)} kg  |  Avg: ₹${perBag.toStringAsFixed(2)}/bag'
+                          '${totalKgAll > 0 ? "  |  ₹${((bags * perBag) / totalKgAll).toStringAsFixed(2)}/kg" : ""}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      ] else
+                        Text(
+                          '${bags.toStringAsFixed(0)} bag @ ₹${perBag.toStringAsFixed(2)}/bag',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.black54,
+                          ),
+                        ),
                       if ((h['addedByName']?.toString() ?? '').isNotEmpty)
                         Text(
                           '👤 ${h['addedByRole'] ?? ''}: ${h['addedByName']}',
@@ -4704,11 +7189,16 @@ class _FeedFarmerAllocationsListScreenState
       (s) => s['id'] == widget.feedTypeId,
       orElse: () => {},
     );
-    final allocs = List<Map<String, dynamic>>.from(
-      ((entry['allocations'] as List?) ?? []).map(
-        (e) => Map<String, dynamic>.from(e as Map),
-      ),
-    );
+    // ✅ FIX: Storage ka asli index '_idx' mein rakho — list newest-first sort
+    // hoti hai, isliye sorted index se detail kholne par galat allocation
+    // khul/edit/delete ho sakta tha.
+    final List<Map<String, dynamic>> allocs = [];
+    final rawAllocs = (entry['allocations'] as List?) ?? [];
+    for (int ai = 0; ai < rawAllocs.length; ai++) {
+      final m = Map<String, dynamic>.from(rawAllocs[ai] as Map);
+      m['_idx'] = ai;
+      allocs.add(m);
+    }
     allocs.sort(
       (a, b) => (b['allocatedOn'] ?? '').toString().compareTo(
         (a['allocatedOn'] ?? '').toString(),
@@ -4771,7 +7261,7 @@ class _FeedFarmerAllocationsListScreenState
                       final result = await Get.to(
                         () => FeedAllocationDetailScreen(
                           feedTypeId: widget.feedTypeId,
-                          allocIndex: i,
+                          allocIndex: (a['_idx'] as int?) ?? i,
                         ),
                       );
                       if (result == true) {
@@ -5080,6 +7570,11 @@ class _FeedAllocationDetailScreenState
   bool _isEditMode = false;
   bool _isLoading = true;
 
+  // ✅ NEW: allocation date edit
+  DateTime _allocDate = DateTime.now();
+  DateTime? _origAllocDate;
+  bool _dateTouched = false;
+
   final _nameCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController();
   final _rateCtrl = TextEditingController();
@@ -5103,6 +7598,9 @@ class _FeedAllocationDetailScreenState
       _nameCtrl.text = alloc['farmerName']?.toString() ?? '';
       _qtyCtrl.text = ((alloc['qty'] as num?) ?? 0).toString();
       _rateCtrl.text = ((alloc['rate'] as num?) ?? 0).toString();
+      _origAllocDate = parseFlexibleDate(alloc['allocatedOn']?.toString());
+      _allocDate = _origAllocDate ?? DateTime.now();
+      _dateTouched = false;
       if (mounted) {
         setState(() {
           _feedType = entry;
@@ -5142,20 +7640,131 @@ class _FeedAllocationDetailScreenState
       );
       return;
     }
-    List<Map<String, dynamic>> stock = await CompanyStore.instance.getJsonList(
-      'feedStockList',
-    );
+    List<Map<String, dynamic>> stock = await ensureFeedStockMigrated();
     final idx = stock.indexWhere((s) => s['id'] == widget.feedTypeId);
     if (idx == -1) return;
     final allocs = (stock[idx]['allocations'] as List?) ?? [];
-    if (widget.allocIndex < allocs.length) {
-      allocs[widget.allocIndex]['farmerName'] = _nameCtrl.text.trim();
-      allocs[widget.allocIndex]['qty'] = qty;
-      allocs[widget.allocIndex]['rate'] =
-          double.tryParse(_rateCtrl.text) ?? 0.0;
+    if (widget.allocIndex >= allocs.length) return;
+
+    final Map target = allocs[widget.allocIndex] as Map;
+    final String oldAllocatedOn = target['allocatedOn']?.toString() ?? '';
+    final String newAllocatedOn = _dateTouched
+        ? mergePickedDate(_allocDate, _origAllocDate).toIso8601String()
+        : oldAllocatedOn;
+
+    // Ek hi saath (same groupId) allocate hue baaki feed types — date badli
+    // to wo bhi saath badlenge (batch mein wo ek hi entry hai).
+    final String groupId = target['groupId']?.toString() ?? '';
+    final String farmerId = target['farmerId']?.toString() ?? '';
+    final List<List<int>> peers = []; // [typeIdx, allocIdx]
+    if (_dateTouched) {
+      for (int ti = 0; ti < stock.length; ti++) {
+        final list = (stock[ti]['allocations'] as List?) ?? [];
+        for (int ai = 0; ai < list.length; ai++) {
+          if (ti == idx && ai == widget.allocIndex) continue;
+          final Map a = list[ai] as Map;
+          final bool same = groupId.isNotEmpty
+              ? a['groupId']?.toString() == groupId
+              : (farmerId.isNotEmpty &&
+                    oldAllocatedOn.isNotEmpty &&
+                    a['farmerId']?.toString() == farmerId &&
+                    (a['allocatedOn']?.toString() ?? '') == oldAllocatedOn);
+          if (same) peers.add([ti, ai]);
+        }
+      }
+    }
+
+    // ✅ Date-wise stock check (is allocation + saath ke peers)
+    final List<String> shortLines = [];
+    {
+      final Map<String, dynamic> selfNew = Map<String, dynamic>.from(target);
+      selfNew['qty'] = qty;
+      selfNew['allocatedOn'] = newAllocatedOn;
+      final before = findStockShortage(buildFeedEvents(stock[idx]));
+      final after = findStockShortage(
+        buildFeedEvents(
+          stock[idx],
+          replaceAllocIndex: widget.allocIndex,
+          newAlloc: selfNew,
+        ),
+      );
+      if (isWorseShortage(before, after)) {
+        shortLines.add(
+          '${kFeedTypeNames[widget.feedTypeId] ?? widget.feedTypeId}: ${formatDMY(after!.date)} ko ${after.shortage.toStringAsFixed(0)} bag kam padega — us din tak itna maal aaya hi nahi tha.',
+        );
+      }
+      for (final pr in peers) {
+        final entry = stock[pr[0]];
+        final Map orig = (entry['allocations'] as List)[pr[1]] as Map;
+        final Map<String, dynamic> peerNew = Map<String, dynamic>.from(orig);
+        peerNew['allocatedOn'] = newAllocatedOn;
+        final b = findStockShortage(buildFeedEvents(entry));
+        final a = findStockShortage(
+          buildFeedEvents(entry, replaceAllocIndex: pr[1], newAlloc: peerNew),
+        );
+        if (isWorseShortage(b, a)) {
+          shortLines.add(
+            '${kFeedTypeNames[entry['id']] ?? entry['id']}: ${formatDMY(a!.date)} ko ${a.shortage.toStringAsFixed(0)} bag kam padega — us din tak itna maal aaya hi nahi tha.',
+          );
+        }
+      }
+    }
+    if (shortLines.isNotEmpty) {
+      if (!mounted) return;
+      final bool goAhead = await confirmStockShortage(
+        context: context,
+        lines: shortLines,
+      );
+      if (!goAhead) return;
+    }
+
+    target['farmerName'] = _nameCtrl.text.trim();
+    target['qty'] = qty;
+    target['rate'] = double.tryParse(_rateCtrl.text) ?? 0.0;
+    if (_dateTouched) {
+      target['allocatedOn'] = newAllocatedOn;
+      for (final pr in peers) {
+        final Map a = (stock[pr[0]]['allocations'] as List)[pr[1]] as Map;
+        a['allocatedOn'] = newAllocatedOn;
+      }
     }
     stock[idx]['allocations'] = allocs;
     await CompanyStore.instance.saveJsonList('feedStockList', stock);
+
+    // ✅ Date badli aur farmer ke batch se linked hai → batch ki us din ki
+    // feed entry (source = feedAllocation) ki date bhi sync karo.
+    final String batchId = target['batchId']?.toString() ?? '';
+    if (_dateTouched && batchId.isNotEmpty && oldAllocatedOn.isNotEmpty) {
+      try {
+        final farmers = await CompanyStore.instance.getJsonList(
+          'companyFarmers',
+        );
+        bool farmersChanged = false;
+        for (final f in farmers) {
+          final bl = f['batches'];
+          if (bl is! List) continue;
+          for (final b in bl) {
+            if (b is! Map || b['batchId']?.toString() != batchId) continue;
+            final de = b['dailyEntries'];
+            if (de is! List) continue;
+            for (final e in de) {
+              if (e is Map &&
+                  e['source'] == 'feedAllocation' &&
+                  e['timestamp']?.toString() == oldAllocatedOn) {
+                e['date'] = formatDateForBatch(newAllocatedOn);
+                e['timestamp'] = newAllocatedOn;
+                farmersChanged = true;
+              }
+            }
+          }
+        }
+        if (farmersChanged) {
+          await CompanyStore.instance.saveJsonList('companyFarmers', farmers);
+        }
+      } catch (e) {
+        debugPrint('Feed batch entry date sync fail: $e');
+      }
+    }
     if (!mounted) return;
     Get.back(result: true);
     Get.snackbar(
@@ -5324,6 +7933,52 @@ class _FeedAllocationDetailScreenState
                 ),
               ),
             ],
+            const SizedBox(height: 16),
+            // ✅ NEW: Allocation Date (edit mode mein badal sakte hain)
+            buildDatePickerField(
+              context: context,
+              selectedDate: _allocDate,
+              label: 'Allocation Date',
+              enabled: _isEditMode,
+              onChanged: (d) => setState(() {
+                _allocDate = d;
+                _dateTouched = true;
+              }),
+            ),
+            if (_isEditMode && _dateTouched && _feedType != null)
+              Builder(
+                builder: (_) {
+                  final Map<String, dynamic> selfNew =
+                      Map<String, dynamic>.from(_alloc!);
+                  selfNew['qty'] = qty;
+                  selfNew['allocatedOn'] = mergePickedDate(
+                    _allocDate,
+                    _origAllocDate,
+                  ).toIso8601String();
+                  final before = findStockShortage(buildFeedEvents(_feedType!));
+                  final after = findStockShortage(
+                    buildFeedEvents(
+                      _feedType!,
+                      replaceAllocIndex: widget.allocIndex,
+                      newAlloc: selfNew,
+                    ),
+                  );
+                  if (!isWorseShortage(before, after)) {
+                    return const SizedBox.shrink();
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      '⛔ ${formatDMY(after!.date)} ko ${after.shortage.toStringAsFixed(0)} bag kam padega — us din tak itna maal aaya hi nahi tha!',
+                      style: TextStyle(
+                        color: Colors.red.shade800,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    ),
+                  );
+                },
+              ),
             const SizedBox(height: 16),
             TextField(
               controller: _nameCtrl,
@@ -6871,7 +9526,7 @@ class _MedicineFarmerAllocationsListScreenState
                       convertFromBase(aBaseQty, widget.unit, aDisplayUnit) ??
                       aBaseQty;
                   final String date = formatHistoryDateTime(
-                    a['date']?.toString(),
+                    (a['allocatedOn'] ?? a['date'])?.toString(),
                   );
                   return InkWell(
                     borderRadius: BorderRadius.circular(10),
@@ -8001,9 +10656,54 @@ class _MedicinePurchaseHistoryScreenState
     _load();
   }
 
+  // ✅ CHANGED: Purchase edit ab full-screen form hai (add form jaisa) aur
+  // Purchase Date bhi edit hoti hai.
   Future<void> _editEntry(int index) async {
     final h = _history[index];
     final String entryUnit = h['unit']?.toString() ?? widget.unit;
+
+    // Fresh medicine record + private sales (date-wise stock check ke liye)
+    final String? sj0 = await CompanyStore.instance.getString(
+      'medicineStockList',
+    );
+    if (sj0 == null) return;
+    Map<String, dynamic>? med0;
+    try {
+      for (final m in (json.decode(sj0) as List)) {
+        if (m['id']?.toString() == widget.medicineId) {
+          med0 = Map<String, dynamic>.from(m as Map);
+          break;
+        }
+      }
+    } catch (_) {}
+    if (med0 == null) return;
+    final Map<String, dynamic> med = med0;
+    final saleLines = await loadMedicineSaleLines(widget.medicineId);
+    final purchases0 = (med['purchaseHistory'] as List?) ?? [];
+    if (index < 0 || index >= purchases0.length) return;
+    final Map rawP = purchases0[index] as Map;
+    final DateTime? originalDate = parseFlexibleDate(rawP['date']?.toString());
+
+    // Allocate + sale ho chuka base qty — total isse kam nahi ho sakta
+    double usedBase = 0.0;
+    for (final a in ((med['allocations'] as List?) ?? [])) {
+      usedBase += stockNum((a as Map)['qtyInBaseUnit'] ?? a['qty']);
+    }
+    for (final sl in saleLines) {
+      usedBase += stockNum(sl['qty']);
+    }
+    double othersBase = 0.0;
+    for (int pi = 0; pi < purchases0.length; pi++) {
+      if (pi == index) continue;
+      final Map p = purchases0[pi] as Map;
+      othersBase += stockNum(p['qtyInBaseUnit'] ?? p['qty']);
+    }
+    final double minBase = (usedBase - othersBase) > 0
+        ? (usedBase - othersBase)
+        : 0.0;
+    final double minInEntryUnit =
+        convertFromBase(minBase, widget.unit, entryUnit) ?? minBase;
+
     final qtyCtrl = TextEditingController(
       text: (h['qty'] as num?)?.toStringAsFixed(2) ?? '',
     );
@@ -8013,123 +10713,358 @@ class _MedicinePurchaseHistoryScreenState
     final fCtrl = TextEditingController(
       text: (h['farmerPrice'] as num?)?.toStringAsFixed(2) ?? '',
     );
+    DateTime pickedDate = originalDate ?? DateTime.now();
+    bool dateTouched = false;
 
     final bool? saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('✏️ Edit Purchase Entry'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Unit: $entryUnit',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: qtyCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
+      builder: (dialogCtx) => Dialog.fullscreen(
+        child: StatefulBuilder(
+          builder: (dialogCtx, setModalState) {
+            final double q = double.tryParse(qtyCtrl.text.trim()) ?? 0.0;
+            final double act = double.tryParse(aCtrl.text.trim()) ?? 0.0;
+            final double frm = double.tryParse(fCtrl.text.trim()) ?? 0.0;
+            final double qBase = convertToBase(q, entryUnit, widget.unit) ?? q;
+            final bool belowMin = qBase + 0.000001 < minBase;
+
+            final String? shortMsg = medicineShortageMessage(
+              med,
+              saleLines,
+              replacePurchaseIndex: index,
+              newPurchase: {
+                'date': mergePickedDate(
+                  pickedDate,
+                  originalDate,
+                ).toIso8601String(),
+                'qtyInBaseUnit': qBase,
+              },
+              suffix:
+                  'us din allocation/sale ho chuki hai, lekin maal tab tak aaya hi nahi dikhega.',
+            );
+
+            return Scaffold(
+              backgroundColor: const Color(0xFFF9FBF9),
+              appBar: AppBar(
+                backgroundColor: Colors.teal.shade700,
+                elevation: 0,
+                leading: IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white),
+                  onPressed: () => Navigator.pop(dialogCtx, false),
                 ),
-                decoration: InputDecoration(
-                  labelText: 'Quantity ($entryUnit)',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
+                title: Text(
+                  '✏️ Edit ${widget.medicineName} Purchase',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (usedBase > 0) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: belowMin
+                              ? Colors.red.shade50
+                              : Colors.teal.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: belowMin
+                                ? Colors.red.shade300
+                                : Colors.teal.shade200,
+                          ),
+                        ),
+                        child: Text(
+                          '${belowMin ? "⛔" : "ℹ️"} Is medicine ka ${usedBase.toStringAsFixed(2)} ${widget.unit} allocate/sale ho chuka hai. Is purchase ki quantity kam se kam ${minInEntryUnit.toStringAsFixed(2)} $entryUnit honi chahiye.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: belowMin
+                                ? Colors.red.shade800
+                                : Colors.teal.shade900,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    buildDatePickerField(
+                      context: dialogCtx,
+                      selectedDate: pickedDate,
+                      label: 'Purchase Date',
+                      onChanged: (d) => setModalState(() {
+                        pickedDate = d;
+                        dateTouched = true;
+                      }),
+                    ),
+                    if (shortMsg != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          '⛔ $shortMsg',
+                          style: TextStyle(
+                            color: Colors.red.shade800,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Unit: $entryUnit',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: qtyCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (_) => setModalState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Quantity ($entryUnit) *',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: aCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (_) => setModalState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Actual Price (₹ total) *',
+                        helperText: 'Company ne jis rate pe kharida',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: fCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (_) => setModalState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Farmer Price (₹ total)',
+                        helperText: 'Jo rate farmer ko charge hoga',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.teal.shade700,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '📊 Purchase Summary',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Per ${widget.unit} cost',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              Text(
+                                '₹${(qBase > 0 ? act / qBase : 0.0).toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Per ${widget.unit} farmer rate',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              Text(
+                                '₹${(qBase > 0 ? frm / qBase : 0.0).toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8.0),
+                            child: Divider(color: Colors.white24, height: 1),
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                '💰 Actual Total',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                '₹${act.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 30),
+                  ],
+                ),
+              ),
+              bottomNavigationBar: Container(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                color: Colors.white,
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.green.shade700,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () async {
+                      if (q <= 0 || act <= 0) {
+                        Get.snackbar(
+                          'Error',
+                          'Quantity aur actual price zaroori hai',
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                        );
+                        return;
+                      }
+                      if (belowMin) {
+                        Get.snackbar(
+                          'Galti ⚠️',
+                          'Quantity ${minInEntryUnit.toStringAsFixed(2)} $entryUnit se kam nahi ho sakti — itna maal allocate/sale ho chuka hai.',
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                        );
+                        return;
+                      }
+                      if (shortMsg != null) {
+                        final bool ok = await confirmStockShortage(
+                          context: dialogCtx,
+                          lines: [shortMsg],
+                        );
+                        if (!ok) return;
+                      }
+
+                      final double cPB = qBase > 0 ? act / qBase : 0;
+                      final double fPB = qBase > 0 ? frm / qBase : 0;
+
+                      final String? sj = await CompanyStore.instance.getString(
+                        'medicineStockList',
+                      );
+                      if (sj == null) return;
+                      List<dynamic> all = json.decode(sj);
+                      for (int i = 0; i < all.length; i++) {
+                        if (all[i]['id']?.toString() == widget.medicineId) {
+                          List<dynamic> hist = all[i]['purchaseHistory'] ?? [];
+                          if (index >= 0 && index < hist.length) {
+                            hist[index] = {
+                              ...Map<String, dynamic>.from(hist[index]),
+                              'qty': q,
+                              'qtyInBaseUnit': qBase,
+                              'actualPrice': act,
+                              'farmerPrice': frm,
+                              'perBaseActualCost': cPB,
+                              'perBaseFarmerRate': fPB,
+                              if (dateTouched)
+                                'date': mergePickedDate(
+                                  pickedDate,
+                                  originalDate,
+                                ).toIso8601String(),
+                              'editedOn': DateTime.now().toIso8601String(),
+                            };
+                          }
+                          all[i]['purchaseHistory'] = hist;
+                          await _recalcAndSave(hist, all, i);
+                          break;
+                        }
+                      }
+                      ActivityLogger.log(
+                        actionType: 'EDIT',
+                        module: 'Medicine',
+                        message:
+                            '${widget.medicineName} purchase edit hua: ${q.toStringAsFixed(2)} $entryUnit @ ₹${act.toStringAsFixed(2)}'
+                            '${dateTouched ? " (date: ${formatDMY(pickedDate)})" : ""}',
+                      );
+                      if (!dialogCtx.mounted) return;
+                      Navigator.pop(dialogCtx, true);
+                    },
+                    child: const Text(
+                      'Save Changes',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: aCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: 'Actual Price (₹ total)',
-                  helperText: 'Company ne jis rate pe kharida',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: fCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: 'Farmer Price (₹ total)',
-                  helperText: 'Jo rate farmer ko charge hoga',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.teal.shade700,
-            ),
-            child: const Text('Save', style: TextStyle(color: Colors.white)),
-          ),
-        ],
       ),
     );
+
+    qtyCtrl.dispose();
+    aCtrl.dispose();
+    fCtrl.dispose();
     if (saved != true) return;
-
-    final double qty2 = double.tryParse(qtyCtrl.text) ?? 0;
-    final double act = double.tryParse(aCtrl.text) ?? 0;
-    final double frm = double.tryParse(fCtrl.text) ?? 0;
-    if (qty2 <= 0 || act <= 0) {
-      Get.snackbar(
-        'Error',
-        'Quantity aur actual price zaroori hai',
-        backgroundColor: Colors.red,
-        colorText: Colors.white,
-      );
-      return;
-    }
-
-    final double qBase = convertToBase(qty2, entryUnit, widget.unit) ?? qty2;
-    final double cPB = qBase > 0 ? act / qBase : 0;
-    final double fPB = qBase > 0 ? frm / qBase : 0;
-
-    final String? sj = await CompanyStore.instance.getString(
-      'medicineStockList',
-    );
-    if (sj == null) return;
-    List<dynamic> all = json.decode(sj);
-    for (int i = 0; i < all.length; i++) {
-      if (all[i]['id']?.toString() == widget.medicineId) {
-        List<dynamic> hist = all[i]['purchaseHistory'] ?? [];
-        if (index >= 0 && index < hist.length) {
-          hist[index] = {
-            ...Map<String, dynamic>.from(hist[index]),
-            'qty': qty2,
-            'qtyInBaseUnit': qBase,
-            'actualPrice': act,
-            'farmerPrice': frm,
-            'perBaseActualCost': cPB,
-            'perBaseFarmerRate': fPB,
-            'editedOn': DateTime.now().toIso8601String(),
-          };
-        }
-        all[i]['purchaseHistory'] = hist;
-        await _recalcAndSave(hist, all, i);
-        break;
-      }
-    }
     Get.snackbar(
       'Updated ✅',
       'Entry update ho gaya',
@@ -8819,6 +11754,29 @@ Future<void> _showMedicineAllocationDialog(
                           return;
                         }
 
+                        // ✅ NEW: Date-wise stock kam ho to STRONG warning
+                        {
+                          final saleLines = await loadMedicineSaleLines(mId);
+                          final msg = medicineShortageMessage(
+                            med,
+                            saleLines,
+                            addAlloc: {
+                              'qty': qty2,
+                              'qtyInBaseUnit': qtyBase2,
+                              'allocatedOn': selectedAllocDate
+                                  .toIso8601String(),
+                            },
+                          );
+                          if (msg != null) {
+                            if (!ctx.mounted) return;
+                            final bool goAhead = await confirmStockShortage(
+                              context: ctx,
+                              lines: [msg],
+                            );
+                            if (!goAhead) return;
+                          }
+                        }
+
                         final String allocByRole =
                             await SessionService.currentRole ?? '';
                         final String allocByName =
@@ -8930,6 +11888,12 @@ class _MedicineAllocationDetailScreenState
   Map<String, dynamic>? _med;
   Map<String, dynamic>? _alloc;
 
+  // ✅ NEW: allocation date edit
+  DateTime _allocDate = DateTime.now();
+  DateTime? _origAllocDate;
+  bool _dateTouched = false;
+  List<Map<String, dynamic>> _saleLines = [];
+
   final _nameCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController();
   final _rateCtrl = TextEditingController();
@@ -8977,6 +11941,12 @@ class _MedicineAllocationDetailScreenState
     _selectedUnit = unit;
     _qtyCtrl.text = ((alloc['qty'] as num?) ?? 0).toString();
     _rateCtrl.text = ((alloc['rate'] as num?) ?? 0).toString();
+    _origAllocDate = parseFlexibleDate(
+      (alloc['allocatedOn'] ?? alloc['date'])?.toString(),
+    );
+    _allocDate = _origAllocDate ?? DateTime.now();
+    _dateTouched = false;
+    _saleLines = await loadMedicineSaleLines(widget.medicineId);
 
     if (mounted) {
       setState(() {
@@ -9033,28 +12003,143 @@ class _MedicineAllocationDetailScreenState
         all = json.decode(stockJson);
       } catch (_) {}
     }
-    for (int i = 0; i < all.length; i++) {
-      if (all[i]['id']?.toString() == widget.medicineId) {
-        List<dynamic> allocList = all[i]['allocations'] ?? [];
-        if (widget.allocIndex >= 0 && widget.allocIndex < allocList.length) {
-          allocList[widget.allocIndex] = {
-            ...Map<String, dynamic>.from(allocList[widget.allocIndex]),
-            'farmerName': _nameCtrl.text.trim(),
-            'qty': qty,
-            'unit': _selectedUnit,
-            'qtyInBaseUnit': qtyBase,
-            'rate': double.tryParse(_rateCtrl.text) ?? 0.0,
-            'editedOn': DateTime.now().toIso8601String(),
-          };
+    final int medIdx = all.indexWhere(
+      (m) => m['id']?.toString() == widget.medicineId,
+    );
+    if (medIdx == -1) return;
+    final Map medMap = all[medIdx] as Map;
+    final List<dynamic> allocList = (medMap['allocations'] as List?) ?? [];
+    if (widget.allocIndex < 0 || widget.allocIndex >= allocList.length) return;
+    final Map<String, dynamic> oldAlloc = Map<String, dynamic>.from(
+      allocList[widget.allocIndex] as Map,
+    );
+    final String oldAllocatedOn = oldAlloc['allocatedOn']?.toString() ?? '';
+    final String newAllocatedOn = _dateTouched
+        ? mergePickedDate(_allocDate, _origAllocDate).toIso8601String()
+        : oldAllocatedOn;
+
+    // Ek hi session (same groupId) mein allocate hui baaki medicines — date
+    // badli to wo bhi saath badlengi (batch mein ek hi din ki entries hain).
+    final String groupId = oldAlloc['groupId']?.toString() ?? '';
+    final String farmerId = oldAlloc['farmerId']?.toString() ?? '';
+    final List<List<int>> peers = []; // [medIdx, allocIdx]
+    if (_dateTouched) {
+      for (int mi = 0; mi < all.length; mi++) {
+        final list = (all[mi]['allocations'] as List?) ?? [];
+        for (int ai = 0; ai < list.length; ai++) {
+          if (mi == medIdx && ai == widget.allocIndex) continue;
+          final Map a = list[ai] as Map;
+          final bool same = groupId.isNotEmpty
+              ? a['groupId']?.toString() == groupId
+              : (farmerId.isNotEmpty &&
+                    oldAllocatedOn.isNotEmpty &&
+                    a['farmerId']?.toString() == farmerId &&
+                    (a['allocatedOn']?.toString() ?? '') == oldAllocatedOn);
+          if (same) peers.add([mi, ai]);
         }
-        all[i]['allocations'] = allocList;
-        break;
+      }
+    }
+
+    // ✅ Date-wise stock check (is allocation + saath ke peers)
+    final List<String> shortLines = [];
+    {
+      final Map<String, dynamic> selfNew = {
+        ...oldAlloc,
+        'qty': qty,
+        'qtyInBaseUnit': qtyBase,
+        'allocatedOn': newAllocatedOn,
+      };
+      final msg = medicineShortageMessage(
+        Map<String, dynamic>.from(medMap),
+        _saleLines,
+        replaceAllocIndex: widget.allocIndex,
+        newAlloc: selfNew,
+      );
+      if (msg != null) shortLines.add(msg);
+      for (final pr in peers) {
+        final Map pm = all[pr[0]] as Map;
+        final Map<String, dynamic> peerNew = Map<String, dynamic>.from(
+          (pm['allocations'] as List)[pr[1]] as Map,
+        );
+        peerNew['allocatedOn'] = newAllocatedOn;
+        final peerSales = await loadMedicineSaleLines(
+          pm['id']?.toString() ?? '',
+        );
+        final pmsg = medicineShortageMessage(
+          Map<String, dynamic>.from(pm),
+          peerSales,
+          replaceAllocIndex: pr[1],
+          newAlloc: peerNew,
+        );
+        if (pmsg != null) shortLines.add(pmsg);
+      }
+    }
+    if (shortLines.isNotEmpty) {
+      if (!mounted) return;
+      final bool goAhead = await confirmStockShortage(
+        context: context,
+        lines: shortLines,
+      );
+      if (!goAhead) return;
+    }
+
+    allocList[widget.allocIndex] = {
+      ...oldAlloc,
+      'farmerName': _nameCtrl.text.trim(),
+      'qty': qty,
+      'unit': _selectedUnit,
+      'qtyInBaseUnit': qtyBase,
+      'rate': double.tryParse(_rateCtrl.text) ?? 0.0,
+      if (_dateTouched) 'allocatedOn': newAllocatedOn,
+      'editedOn': DateTime.now().toIso8601String(),
+    };
+    medMap['allocations'] = allocList;
+    if (_dateTouched) {
+      for (final pr in peers) {
+        final Map a = (all[pr[0]]['allocations'] as List)[pr[1]] as Map;
+        a['allocatedOn'] = newAllocatedOn;
       }
     }
     await CompanyStore.instance.setString(
       'medicineStockList',
       json.encode(all),
     );
+
+    // ✅ Date badli aur farmer ke batch se linked hai → batch ki us din ki
+    // medicine entries (source = medicineAllocation) ki date bhi sync karo.
+    final String batchId = oldAlloc['batchId']?.toString() ?? '';
+    if (_dateTouched && batchId.isNotEmpty && oldAllocatedOn.isNotEmpty) {
+      try {
+        final farmers = await CompanyStore.instance.getJsonList(
+          'companyFarmers',
+        );
+        bool farmersChanged = false;
+        for (final f in farmers) {
+          final bl = f['batches'];
+          if (bl is! List) continue;
+          for (final b in bl) {
+            if (b is! Map || b['batchId']?.toString() != batchId) continue;
+            final de = b['dailyEntries'];
+            if (de is! List) continue;
+            for (final e in de) {
+              if (e is Map &&
+                  e['source'] == 'medicineAllocation' &&
+                  e['timestamp']?.toString() == oldAllocatedOn) {
+                e['date'] = formatDateForBatch(newAllocatedOn);
+                e['timestamp'] = newAllocatedOn;
+                farmersChanged = true;
+              }
+            }
+          }
+        }
+        if (farmersChanged) {
+          await CompanyStore.instance.saveJsonList('companyFarmers', farmers);
+        }
+      } catch (e) {
+        debugPrint('Medicine batch entry date sync fail: $e');
+      }
+    }
+    if (!mounted) return;
     Get.back(result: true);
     Get.snackbar(
       'Updated ✅',
@@ -9236,6 +12321,49 @@ class _MedicineAllocationDetailScreenState
                 ),
               ),
             ],
+            const SizedBox(height: 16),
+            // ✅ NEW: Allocation Date (edit mode mein badal sakte hain)
+            buildDatePickerField(
+              context: context,
+              selectedDate: _allocDate,
+              label: 'Allocation Date',
+              enabled: _isEditMode,
+              onChanged: (d) => setState(() {
+                _allocDate = d;
+                _dateTouched = true;
+              }),
+            ),
+            if (_isEditMode && _dateTouched)
+              Builder(
+                builder: (_) {
+                  final String? msg = medicineShortageMessage(
+                    _med!,
+                    _saleLines,
+                    replaceAllocIndex: widget.allocIndex,
+                    newAlloc: {
+                      ...?_alloc,
+                      'qty': qty,
+                      'qtyInBaseUnit': qtyBase,
+                      'allocatedOn': mergePickedDate(
+                        _allocDate,
+                        _origAllocDate,
+                      ).toIso8601String(),
+                    },
+                  );
+                  if (msg == null) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      '⛔ $msg',
+                      style: TextStyle(
+                        color: Colors.red.shade800,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    ),
+                  );
+                },
+              ),
             const SizedBox(height: 16),
             TextField(
               controller: _nameCtrl,
@@ -9778,6 +12906,42 @@ class _AllocateMedicineToFarmerScreenState
         linkedBatchId = picked['batchId']?.toString();
       }
       // choice == 'new' → linkedBatchId null hi rahega (purana behavior)
+    }
+
+    // ✅ NEW: Date-wise stock kam ho to STRONG warning
+    {
+      final List<String> shortLines = [];
+      for (final idx in _selectedIndices) {
+        final row = _medicineRows[idx];
+        final med = row['med'] as Map<String, dynamic>;
+        final String mId = row['mId']?.toString() ?? '';
+        final String bu = med['unit']?.toString() ?? '';
+        final String su = row['saleUnit']?.toString() ?? bu;
+        final double qty =
+            double.tryParse((row['qtyCtrl'] as TextEditingController).text) ??
+            0;
+        if (qty <= 0) continue;
+        final double qb = convertToBase(qty, su, bu) ?? qty;
+        final saleLines = await loadMedicineSaleLines(mId);
+        final msg = medicineShortageMessage(
+          med,
+          saleLines,
+          addAlloc: {
+            'qty': qty,
+            'qtyInBaseUnit': qb,
+            'allocatedOn': _selectedAllocDate.toIso8601String(),
+          },
+        );
+        if (msg != null) shortLines.add(msg);
+      }
+      if (shortLines.isNotEmpty) {
+        if (!mounted) return;
+        final bool goAhead = await confirmStockShortage(
+          context: context,
+          lines: shortLines,
+        );
+        if (!goAhead) return;
+      }
     }
 
     final String byName = await SessionService.currentName ?? '';

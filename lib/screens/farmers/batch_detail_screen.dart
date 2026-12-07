@@ -25,6 +25,7 @@ import '../../../utils/performance_alert_engine.dart';
 import 'daily_update_list_screen.dart';
 import '../../../services/permission_service.dart';
 import '../../../services/activity_logger.dart';
+import '../home/purchase_expense_screen.dart' show ensureFeedStockMigrated;
 
 // =============================================================================
 // BATCH DETAIL & DAILY DATA ENTRY SCREEN
@@ -960,7 +961,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
       if (entry['type'].toString().toLowerCase() == 'sale' ||
           entry['type'].toString().toLowerCase() == 'medicine')
         continue;
-      double wt = double.tryParse(entry['weight'].toString()) ?? 0.0;
+      double wt = _normalizeWeightKg(entry['weight']);
       if (wt > 0.0) {
         try {
           List<String> parts = entry['date'].toString().split('/');
@@ -4173,12 +4174,9 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
 
   // ── ✅ NEW: Return Feed dialog wrapper with permission gate ──────────
   void _startBatchEndFlow({required VoidCallback onDone}) {
-    if (_canAddReturnFeed) {
-      _showReturnFeedDialog(onDone: onDone);
-    } else {
-      // Return Feed permission nahi hai — seedha aage badho
-      onDone();
-    }
+    // ✅ CHANGED: Return Feed ab alag button se likhte hain.
+    // Batch End seedha confirmation par jata hai.
+    onDone();
   }
 
   void _showDailyEntryDialog() {
@@ -4341,8 +4339,8 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
                           decimal: true,
                         ),
                         decoration: InputDecoration(
-                          labelText: 'Average Weight (KG) *',
-                          hintText: 'Sirf KG mein daalein, e.g. 1.8 ya 2.4',
+                          labelText: 'Average Weight *',
+                          hintText: 'KG ya gram: 1.8, 3.200, 300 — sab chalega',
                           prefixIcon: const Icon(Icons.monitor_weight_outlined),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(10),
@@ -4473,6 +4471,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
   // ── ✅ NEW: Return Feed Dialog ────────────────────────────────────────
   void _showReturnFeedDialog({required VoidCallback onDone}) {
     _returnFeedKgController.clear();
+    String returnFeedType = 'starter'; // ✅ NEW: kis type ka feed wapas aaya
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -4488,36 +4487,59 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Agar farmer ke farm se koi feed WAAPAS aaya hai (unused), '
-              'to uska total KG yahan darj karo. Ye Total Feed Consumption '
-              'se minus hoke Settlement Rasid mein use hoga.',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: Colors.black54,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _returnFeedKgController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: 'Return Feed (KG)',
-                hintText: 'e.g. 45.5',
-                prefixIcon: const Icon(Icons.inventory_2_outlined),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
+        content: StatefulBuilder(
+          builder: (ctx2, setDlg) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Agar farmer ke farm se koi feed WAAPAS aaya hai (unused), '
+                'to uska total KG yahan darj karo. Ye Total Feed Consumption '
+                'se minus hoke Settlement Rasid mein use hoga.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Colors.black54,
+                  height: 1.4,
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 14),
+              TextField(
+                controller: _returnFeedKgController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Return Feed (KG)',
+                  hintText: 'e.g. 45.5',
+                  prefixIcon: const Icon(Icons.inventory_2_outlined),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Kis type ka feed hai? (company stock me isi type me judega)',
+                style: TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final t in const [
+                    ['starter', '🐣 Starter'],
+                    ['grower', '🐥 Grower'],
+                    ['finisher', '🐔 Finisher'],
+                  ])
+                    ChoiceChip(
+                      label: Text(t[1]),
+                      selected: returnFeedType == t[0],
+                      onSelected: (_) => setDlg(() => returnFeedType = t[0]),
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -4525,7 +4547,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
               Navigator.pop(ctx);
               onDone(); // skip — seedha batch end confirmation pe jao
             },
-            child: const Text('Skip', style: TextStyle(color: Colors.grey)),
+            child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -4536,12 +4558,12 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
                   double.tryParse(_returnFeedKgController.text.trim()) ?? 0.0;
               Navigator.pop(ctx);
               if (kg > 0) {
-                await _saveReturnFeedEntryToStorage(kg);
+                await _saveReturnFeedEntryToStorage(kg, returnFeedType);
               }
               onDone();
             },
             child: const Text(
-              'Save & Continue',
+              'Save',
               style: TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.bold,
@@ -4553,7 +4575,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
     );
   }
 
-  Future<void> _saveReturnFeedEntryToStorage(double kg) async {
+  Future<void> _saveReturnFeedEntryToStorage(double kg, String feedType) async {
     if (_isLoading) return;
     // ✅ FIX #2 — reload+lock check before write
     if (await _isBatchLockedInStorage()) {
@@ -4564,6 +4586,8 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
     bool success = false;
     bool farmerFound = false;
     bool batchFound = false;
+    String savedEntryId = '';
+    String savedFarmerName = '';
     try {
       await _withWriteLock(() async {
         final String? farmersJson = await CompanyStore.instance.getString(
@@ -4571,7 +4595,9 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
         );
         final farmersList = _safeDecodeList(farmersJson);
         final String entryId = _generateEntryId(); // ✅ FIX #10 — idempotency
+        savedEntryId = entryId;
         final Map<String, dynamic> returnEntry = {
+          'feedType': feedType, // ✅ NEW
           'type': 'returnFeed',
           'entryId': entryId,
           'date': _dateController.text.trim().isNotEmpty
@@ -4589,6 +4615,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
           if (farmerItem is! Map) continue;
           if (farmerItem['id'] == widget.farmerId) {
             farmerFound = true;
+            savedFarmerName = farmerItem['name']?.toString() ?? '';
             final batches = farmerItem['batches'];
             if (batches is List) {
               for (var batchItem in batches) {
@@ -4644,6 +4671,33 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
       );
       return;
     }
+    // ✅ NEW: Return feed company stock me (type ke andar, khula KG)
+    try {
+      final stock = await ensureFeedStockMigrated();
+      final sIdx = stock.indexWhere((x) => x['id'] == feedType);
+      if (sIdx != -1) {
+        final rets = (stock[sIdx]['returns'] as List?) ?? [];
+        final bool already = rets.any(
+          (r) => r is Map && r['entryId'] == savedEntryId,
+        );
+        if (!already) {
+          rets.add({
+            'id': 'ret-$savedEntryId',
+            'entryId': savedEntryId,
+            'kg': kg,
+            'date': DateTime.now().toIso8601String(),
+            'farmerId': widget.farmerId,
+            'farmerName': savedFarmerName,
+            'batchId': _liveBatchData['batchId']?.toString() ?? '',
+          });
+          stock[sIdx]['returns'] = rets;
+          await CompanyStore.instance.saveJsonList('feedStockList', stock);
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ Return feed stock update failed: $e');
+    }
+
     await _loadFreshBatchData();
 
     // 🛑 NAYA CODE: Activity Logger for Return Feed
@@ -4921,8 +4975,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
     TextRecognizer? recognizer;
     try {
       final bytes = await shot.readAsBytes();
-      final enteredWeight =
-          double.tryParse(_weightController.text.trim()) ?? 0.0;
+      final enteredWeight = _normalizeWeightKg(_weightController.text);
 
       recognizer = TextRecognizer(script: TextRecognitionScript.latin);
       final inputImage = InputImage.fromFilePath(shot.path);
@@ -5038,13 +5091,61 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
     );
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // ⚖️ WEIGHT NORMALIZER — user kisi bhi tarike se daale, KG me sahi jaye.
+  //   300 / 300g / 300 gm → 0.3 kg      3.200 / 3,200 / 3200 → 3.2 kg
+  //   1.8 / 1.8kg → 1.8 kg              0.3 → 0.3 kg
+  // Bina unit ke: 10 se bada number gram maana jata hai (10 kg ka bird nahi).
+  // ═══════════════════════════════════════════════════════════════════════
+  double _normalizeWeightKg(dynamic raw) {
+    var s = (raw ?? '')
+        .toString()
+        .trim()
+        .toLowerCase()
+        .replaceAll(' ', '')
+        .replaceAll(',', '.');
+    if (s.isEmpty) return 0.0;
+    double mult = 0.0; // 0 = auto
+    if (s.endsWith('kgs')) {
+      s = s.substring(0, s.length - 3);
+      mult = 1.0;
+    } else if (s.endsWith('kg')) {
+      s = s.substring(0, s.length - 2);
+      mult = 1.0;
+    } else if (s.endsWith('gm')) {
+      s = s.substring(0, s.length - 2);
+      mult = 0.001;
+    } else if (s.endsWith('g')) {
+      s = s.substring(0, s.length - 1);
+      mult = 0.001;
+    }
+    final v = double.tryParse(s);
+    if (v == null || v <= 0) return 0.0;
+    final kg = mult != 0.0 ? v * mult : (v >= 10 ? v / 1000.0 : v);
+    return double.parse(kg.toStringAsFixed(3));
+  }
+
+  /// Save ke liye: valid ho to KG string, warna jaisa tha waisa.
+  String _normalizeWeightText(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return t;
+    final kg = _normalizeWeightKg(t);
+    return kg > 0 ? kg.toString() : t;
+  }
+
+  /// Display ke liye (purani galat entries bhi sahi dikhengi).
+  String _weightLabel(dynamic raw) {
+    final kg = _normalizeWeightKg(raw);
+    return kg > 0 ? kg.toString() : (raw ?? '0').toString();
+  }
+
   double? _extractLikelyWeightFromText(String text, double enteredWeight) {
     final matches = RegExp(r'\d+\.?\d*').allMatches(text);
     double? best;
     double bestDiff = double.infinity;
     for (final m in matches) {
-      final val = double.tryParse(m.group(0) ?? '');
-      if (val == null || val <= 0) continue;
+      final val = _normalizeWeightKg(m.group(0));
+      if (val <= 0) continue;
       final diff = enteredWeight > 0 ? (val - enteredWeight).abs() : 0.0;
       if (diff < bestDiff) {
         bestDiff = diff;
@@ -5572,7 +5673,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
       return;
     }
 
-    String weightInput = _weightController.text.trim();
+    String weightInput = _normalizeWeightText(_weightController.text);
     String mortalityInput = _mortalityController.text.trim();
     String starterBagsInput = _feedStarterBagsController.text.trim();
     String growerBagsInput = _feedGrowerBagsController.text.trim();
@@ -6477,7 +6578,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
       if (entry is! Map) continue;
       final type = entry['type'].toString().toLowerCase();
       if (type != 'cost') continue;
-      double wt = double.tryParse(entry['weight'].toString()) ?? 0.0;
+      double wt = _normalizeWeightKg(entry['weight']);
       if (wt <= 0.0) continue;
       DateTime? entryDate;
       try {
@@ -7003,6 +7104,36 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
               ),
 
             const SizedBox(height: 16),
+
+            // ── ✅ NEW: RETURN FEED BUTTON (alag) ─────────────────────────
+            if (showBatchEndBtn && _canAddReturnFeed) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _showReturnFeedDialog(onDone: () {}),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.teal.shade800,
+                      side: BorderSide(color: Colors.teal.shade400, width: 1.5),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    icon: const Icon(Icons.assignment_return_rounded, size: 20),
+                    label: const Text(
+                      'Return Feed Likho (agar feed wapas aaya)',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
 
             // ── BATCH END BANNER ──────────────────────────────────────────
             if (showBatchEndBtn && _canAddBatchEnd)
@@ -7581,7 +7712,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
                                     children: [
                                       _buildLogMetricRow(
                                         '⚖️ Avg Weight',
-                                        '${logRow['weight']} kg',
+                                        '${_weightLabel(logRow['weight'])} kg',
                                       ),
                                       _buildLogMetricRow(
                                         '💀 Mortality',
@@ -7917,7 +8048,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
                 children: [
                   _buildDetailPhotoRow(
                     '⚖️ Avg Weight',
-                    '${logRow['weight']} KG',
+                    '${_weightLabel(logRow['weight'])} KG',
                     logRow['weightPhotoBase64'],
                   ),
                   const Divider(),

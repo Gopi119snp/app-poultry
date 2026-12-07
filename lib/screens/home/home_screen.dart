@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1221,18 +1222,9 @@ class _HomeScreenState extends State<HomeScreen>
   // =============================================================================
   Future<void> _showFeedPurchaseForm() async {
     final feedCompanyCtrl = TextEditingController();
-    final starterBagsCtrl = TextEditingController();
-    final starterPerBagCtrl = TextEditingController();
-    final growerBagsCtrl = TextEditingController();
-    final growerPerBagCtrl = TextEditingController();
-    final finisherBagsCtrl = TextEditingController();
-    final finisherPerBagCtrl = TextEditingController();
-
-    double calcTotal(TextEditingController bags, TextEditingController perBag) {
-      double b = double.tryParse(bags.text.trim()) ?? 0.0;
-      double p = double.tryParse(perBag.text.trim()) ?? 0.0;
-      return b * p;
-    }
+    final starterG = FeedSizeGroup();
+    final growerG = FeedSizeGroup();
+    final finisherG = FeedSizeGroup();
 
     DateTime selectedPurchaseDate = DateTime.now(); // ✅ NEW
 
@@ -1242,12 +1234,9 @@ class _HomeScreenState extends State<HomeScreen>
       builder: (context) => Dialog.fullscreen(
         child: StatefulBuilder(
           builder: (context, setModalState) {
-            double starterTotal = calcTotal(starterBagsCtrl, starterPerBagCtrl);
-            double growerTotal = calcTotal(growerBagsCtrl, growerPerBagCtrl);
-            double finisherTotal = calcTotal(
-              finisherBagsCtrl,
-              finisherPerBagCtrl,
-            );
+            double starterTotal = starterG.totalAmount;
+            double growerTotal = growerG.totalAmount;
+            double finisherTotal = finisherG.totalAmount;
             double grandTotal = starterTotal + growerTotal + finisherTotal;
 
             return Scaffold(
@@ -1301,33 +1290,27 @@ class _HomeScreenState extends State<HomeScreen>
                           setModalState(() => selectedPurchaseDate = d),
                     ),
                     const SizedBox(height: 20),
-                    _feedTypeSection(
+                    FeedSizeSection(
                       emoji: '🐣',
                       label: 'Starter Feed',
                       color: Colors.blue,
-                      bagsCtrl: starterBagsCtrl,
-                      perBagCtrl: starterPerBagCtrl,
-                      sectionTotal: starterTotal,
+                      group: starterG,
                       onChanged: () => setModalState(() {}),
                     ),
                     const SizedBox(height: 16),
-                    _feedTypeSection(
+                    FeedSizeSection(
                       emoji: '🐥',
                       label: 'Grower Feed',
                       color: Colors.purple,
-                      bagsCtrl: growerBagsCtrl,
-                      perBagCtrl: growerPerBagCtrl,
-                      sectionTotal: growerTotal,
+                      group: growerG,
                       onChanged: () => setModalState(() {}),
                     ),
                     const SizedBox(height: 16),
-                    _feedTypeSection(
+                    FeedSizeSection(
                       emoji: '🐔',
                       label: 'Finisher Feed',
                       color: Colors.deepOrange,
-                      bagsCtrl: finisherBagsCtrl,
-                      perBagCtrl: finisherPerBagCtrl,
-                      sectionTotal: finisherTotal,
+                      group: finisherG,
                       onChanged: () => setModalState(() {}),
                     ),
                     const SizedBox(height: 20),
@@ -1351,17 +1334,17 @@ class _HomeScreenState extends State<HomeScreen>
                           ),
                           const SizedBox(height: 10),
                           _totalRow(
-                            '🐣 Starter',
+                            '🐣 Starter · ${feedFmtQty(starterG.totalBags)} bags · ${feedFmtQty(starterG.totalKg)} kg',
                             '₹${starterTotal.toStringAsFixed(2)}',
                           ),
                           const SizedBox(height: 4),
                           _totalRow(
-                            '🐥 Grower',
+                            '🐥 Grower · ${feedFmtQty(growerG.totalBags)} bags · ${feedFmtQty(growerG.totalKg)} kg',
                             '₹${growerTotal.toStringAsFixed(2)}',
                           ),
                           const SizedBox(height: 4),
                           _totalRow(
-                            '🐔 Finisher',
+                            '🐔 Finisher · ${feedFmtQty(finisherG.totalBags)} bags · ${feedFmtQty(finisherG.totalKg)} kg',
                             '₹${finisherTotal.toStringAsFixed(2)}',
                           ),
                           const Padding(
@@ -1423,14 +1406,11 @@ class _HomeScreenState extends State<HomeScreen>
                         return;
                       }
 
-                      double sBags =
-                          double.tryParse(starterBagsCtrl.text.trim()) ?? 0;
-                      double gBags =
-                          double.tryParse(growerBagsCtrl.text.trim()) ?? 0;
-                      double fBags =
-                          double.tryParse(finisherBagsCtrl.text.trim()) ?? 0;
+                      final startBags = starterG.totalBags;
+                      final growBags = growerG.totalBags;
+                      final finBags = finisherG.totalBags;
 
-                      if (sBags <= 0 && gBags <= 0 && fBags <= 0) {
+                      if (startBags <= 0 && growBags <= 0 && finBags <= 0) {
                         Get.snackbar(
                           'Bags Chahiye ⚠️',
                           'Kam se kam ek feed type ke bags bharo.',
@@ -1442,47 +1422,42 @@ class _HomeScreenState extends State<HomeScreen>
                         return;
                       }
 
+                      final String? sizeErr =
+                          starterG.validate() ??
+                          growerG.validate() ??
+                          finisherG.validate();
+                      if (sizeErr != null) {
+                        Get.snackbar(
+                          'Bag Size Check Karo ⚠️',
+                          sizeErr,
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                          snackPosition: SnackPosition.BOTTOM,
+                          margin: const EdgeInsets.all(15),
+                        );
+                        return;
+                      }
+
                       final addedByRole = await _getSessionRole();
                       final addedByName = await _getSessionName();
 
-                      double sPerBag =
-                          double.tryParse(starterPerBagCtrl.text.trim()) ?? 0;
-                      double gPerBag =
-                          double.tryParse(growerPerBagCtrl.text.trim()) ?? 0;
-                      double fPerBag =
-                          double.tryParse(finisherPerBagCtrl.text.trim()) ?? 0;
-
-                      if (sBags > 0) {
+                      final groups = <String, FeedSizeGroup>{
+                        'starter': starterG,
+                        'grower': growerG,
+                        'finisher': finisherG,
+                      };
+                      for (final e in groups.entries) {
+                        final g = e.value;
+                        if (g.totalBags <= 0) continue;
                         await addOrUpdateFeedPurchase(
-                          feedTypeId: 'starter',
-                          bags: sBags,
-                          perBagPrice: sPerBag,
+                          feedTypeId: e.key,
+                          bags: g.totalBags,
+                          perBagPrice: g.totalAmount / g.totalBags,
                           company: company,
                           addedByName: addedByName,
                           addedByRole: addedByRole,
-                          purchaseDate: selectedPurchaseDate, // ✅ NEW
-                        );
-                      }
-                      if (gBags > 0) {
-                        await addOrUpdateFeedPurchase(
-                          feedTypeId: 'grower',
-                          bags: gBags,
-                          perBagPrice: gPerBag,
-                          company: company,
-                          addedByName: addedByName,
-                          addedByRole: addedByRole,
-                          purchaseDate: selectedPurchaseDate, // ✅ NEW
-                        );
-                      }
-                      if (fBags > 0) {
-                        await addOrUpdateFeedPurchase(
-                          feedTypeId: 'finisher',
-                          bags: fBags,
-                          perBagPrice: fPerBag,
-                          company: company,
-                          addedByName: addedByName,
-                          addedByRole: addedByRole,
-                          purchaseDate: selectedPurchaseDate, // ✅ NEW
+                          purchaseDate: selectedPurchaseDate,
+                          sizes: g.toSizes(),
                         );
                       }
 
@@ -2913,18 +2888,9 @@ class _HomeScreenState extends State<HomeScreen>
   // =============================================================================
   void _showAddFeedStockDialog() {
     final feedCompanyCtrl = TextEditingController();
-    final starterBagsCtrl = TextEditingController();
-    final starterPerBagCtrl = TextEditingController();
-    final growerBagsCtrl = TextEditingController();
-    final growerPerBagCtrl = TextEditingController();
-    final finisherBagsCtrl = TextEditingController();
-    final finisherPerBagCtrl = TextEditingController();
-
-    double calcTotal(TextEditingController bags, TextEditingController perBag) {
-      double b = double.tryParse(bags.text.trim()) ?? 0.0;
-      double p = double.tryParse(perBag.text.trim()) ?? 0.0;
-      return b * p;
-    }
+    final starterG = FeedSizeGroup();
+    final growerG = FeedSizeGroup();
+    final finisherG = FeedSizeGroup();
 
     showDialog(
       context: context,
@@ -2932,12 +2898,9 @@ class _HomeScreenState extends State<HomeScreen>
       builder: (context) => Dialog.fullscreen(
         child: StatefulBuilder(
           builder: (context, setModalState) {
-            double starterTotal = calcTotal(starterBagsCtrl, starterPerBagCtrl);
-            double growerTotal = calcTotal(growerBagsCtrl, growerPerBagCtrl);
-            double finisherTotal = calcTotal(
-              finisherBagsCtrl,
-              finisherPerBagCtrl,
-            );
+            double starterTotal = starterG.totalAmount;
+            double growerTotal = growerG.totalAmount;
+            double finisherTotal = finisherG.totalAmount;
             double grandTotal = starterTotal + growerTotal + finisherTotal;
 
             return Scaffold(
@@ -2983,33 +2946,27 @@ class _HomeScreenState extends State<HomeScreen>
                       ),
                     ),
                     const SizedBox(height: 20),
-                    _feedTypeSection(
+                    FeedSizeSection(
                       emoji: '🐣',
                       label: 'Starter Feed',
                       color: Colors.blue,
-                      bagsCtrl: starterBagsCtrl,
-                      perBagCtrl: starterPerBagCtrl,
-                      sectionTotal: starterTotal,
+                      group: starterG,
                       onChanged: () => setModalState(() {}),
                     ),
                     const SizedBox(height: 16),
-                    _feedTypeSection(
+                    FeedSizeSection(
                       emoji: '🐥',
                       label: 'Grower Feed',
                       color: Colors.purple,
-                      bagsCtrl: growerBagsCtrl,
-                      perBagCtrl: growerPerBagCtrl,
-                      sectionTotal: growerTotal,
+                      group: growerG,
                       onChanged: () => setModalState(() {}),
                     ),
                     const SizedBox(height: 16),
-                    _feedTypeSection(
+                    FeedSizeSection(
                       emoji: '🐔',
                       label: 'Finisher Feed',
                       color: Colors.deepOrange,
-                      bagsCtrl: finisherBagsCtrl,
-                      perBagCtrl: finisherPerBagCtrl,
-                      sectionTotal: finisherTotal,
+                      group: finisherG,
                       onChanged: () => setModalState(() {}),
                     ),
                     const SizedBox(height: 20),
@@ -3033,17 +2990,17 @@ class _HomeScreenState extends State<HomeScreen>
                           ),
                           const SizedBox(height: 10),
                           _totalRow(
-                            '🐣 Starter',
+                            '🐣 Starter · ${feedFmtQty(starterG.totalBags)} bags · ${feedFmtQty(starterG.totalKg)} kg',
                             '₹${starterTotal.toStringAsFixed(2)}',
                           ),
                           const SizedBox(height: 4),
                           _totalRow(
-                            '🐥 Grower',
+                            '🐥 Grower · ${feedFmtQty(growerG.totalBags)} bags · ${feedFmtQty(growerG.totalKg)} kg',
                             '₹${growerTotal.toStringAsFixed(2)}',
                           ),
                           const SizedBox(height: 4),
                           _totalRow(
-                            '🐔 Finisher',
+                            '🐔 Finisher · ${feedFmtQty(finisherG.totalBags)} bags · ${feedFmtQty(finisherG.totalKg)} kg',
                             '₹${finisherTotal.toStringAsFixed(2)}',
                           ),
                           const Padding(
@@ -3105,14 +3062,11 @@ class _HomeScreenState extends State<HomeScreen>
                         return;
                       }
 
-                      double sBags =
-                          double.tryParse(starterBagsCtrl.text.trim()) ?? 0;
-                      double gBags =
-                          double.tryParse(growerBagsCtrl.text.trim()) ?? 0;
-                      double fBags =
-                          double.tryParse(finisherBagsCtrl.text.trim()) ?? 0;
+                      final startBags = starterG.totalBags;
+                      final growBags = growerG.totalBags;
+                      final finBags = finisherG.totalBags;
 
-                      if (sBags <= 0 && gBags <= 0 && fBags <= 0) {
+                      if (startBags <= 0 && growBags <= 0 && finBags <= 0) {
                         Get.snackbar(
                           'Bags Chahiye ⚠️',
                           'Kam se kam ek feed type ke bags bharo.',
@@ -3124,43 +3078,41 @@ class _HomeScreenState extends State<HomeScreen>
                         return;
                       }
 
-                      double sPerBag =
-                          double.tryParse(starterPerBagCtrl.text.trim()) ?? 0;
-                      double gPerBag =
-                          double.tryParse(growerPerBagCtrl.text.trim()) ?? 0;
-                      double fPerBag =
-                          double.tryParse(finisherPerBagCtrl.text.trim()) ?? 0;
+                      final String? sizeErr =
+                          starterG.validate() ??
+                          growerG.validate() ??
+                          finisherG.validate();
+                      if (sizeErr != null) {
+                        Get.snackbar(
+                          'Bag Size Check Karo ⚠️',
+                          sizeErr,
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                          snackPosition: SnackPosition.BOTTOM,
+                          margin: const EdgeInsets.all(15),
+                        );
+                        return;
+                      }
+
                       final addedByRole = await _getSessionRole();
                       final addedByName = await _getSessionName();
 
-                      if (sBags > 0) {
+                      final groups = <String, FeedSizeGroup>{
+                        'starter': starterG,
+                        'grower': growerG,
+                        'finisher': finisherG,
+                      };
+                      for (final e in groups.entries) {
+                        final g = e.value;
+                        if (g.totalBags <= 0) continue;
                         await addOrUpdateFeedPurchase(
-                          feedTypeId: 'starter',
-                          bags: sBags,
-                          perBagPrice: sPerBag,
+                          feedTypeId: e.key,
+                          bags: g.totalBags,
+                          perBagPrice: g.totalAmount / g.totalBags,
                           company: company,
                           addedByName: addedByName,
                           addedByRole: addedByRole,
-                        );
-                      }
-                      if (gBags > 0) {
-                        await addOrUpdateFeedPurchase(
-                          feedTypeId: 'grower',
-                          bags: gBags,
-                          perBagPrice: gPerBag,
-                          company: company,
-                          addedByName: addedByName,
-                          addedByRole: addedByRole,
-                        );
-                      }
-                      if (fBags > 0) {
-                        await addOrUpdateFeedPurchase(
-                          feedTypeId: 'finisher',
-                          bags: fBags,
-                          perBagPrice: fPerBag,
-                          company: company,
-                          addedByName: addedByName,
-                          addedByRole: addedByRole,
+                          sizes: g.toSizes(),
                         );
                       }
 
@@ -3191,118 +3143,6 @@ class _HomeScreenState extends State<HomeScreen>
             );
           },
         ),
-      ),
-    );
-  }
-
-  // ── Feed Type Section Widget ─────────────────────────────────────────────────
-  Widget _feedTypeSection({
-    required String emoji,
-    required String label,
-    required MaterialColor color,
-    required TextEditingController bagsCtrl,
-    required TextEditingController perBagCtrl,
-    required double sectionTotal,
-    required VoidCallback onChanged,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color.shade50,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.shade200),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(emoji, style: const TextStyle(fontSize: 20)),
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  color: color.shade800,
-                ),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: sectionTotal > 0
-                      ? color.shade100
-                      : Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '₹${sectionTotal.toStringAsFixed(2)}',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    color: sectionTotal > 0 ? color.shade900 : Colors.grey,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: bagsCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  onChanged: (_) => onChanged(),
-                  decoration: InputDecoration(
-                    labelText: 'Total Bags *',
-                    hintText: 'e.g. 10',
-                    filled: true,
-                    fillColor: Colors.white,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: color.shade200),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: color.shade200),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: perBagCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  onChanged: (_) => onChanged(),
-                  decoration: InputDecoration(
-                    labelText: 'Per Bag Price (₹) *',
-                    hintText: 'e.g. 1200',
-                    filled: true,
-                    fillColor: Colors.white,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: color.shade200),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: color.shade200),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
@@ -6768,8 +6608,20 @@ class _HomeScreenState extends State<HomeScreen>
                                           fontWeight: FontWeight.w600,
                                         ),
                                       ),
+                                      if (feedTotalKgText(feedType).isNotEmpty) ...[
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          feedTotalKgText(feedType),
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                            color: c.shade700,
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
+                                  feedSizeStockLines(feedType, c),
                                 ],
                               ),
                             ),
