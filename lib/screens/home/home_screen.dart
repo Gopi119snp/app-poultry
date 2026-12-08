@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -124,6 +123,8 @@ class _HomeScreenState extends State<HomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // ✅ Farmer profile ke 'Naya Batch' se wahi Chicks Purchase form khulne ke liye
+    chicksPurchaseFormLauncher = _showChicksPurchaseForm;
     _autoProcessMonthlySalaries();
     _loadKpiData();
     _loadStockData();
@@ -211,6 +212,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   void dispose() {
+    chicksPurchaseFormLauncher = null;
     WidgetsBinding.instance.removeObserver(this);
     _instantRefreshTimer?.cancel();
     _dataChangeSub?.cancel();
@@ -5508,90 +5510,108 @@ class _HomeScreenState extends State<HomeScreen>
             ? _buildLiftingScreen()
             : _buildComingSoon(_getTabName(_currentIndex)),
         floatingActionButton: _currentIndex == 0 ? _buildChickFab() : null,
-        bottomNavigationBar: BottomNavigationBar(
-          currentIndex: _currentIndex,
-          onTap: (index) {
-            // ✅ ADD — Stock Management permission check
-            if (index == 2 && !_canViewStockManagement) {
-              Get.snackbar(
-                'Access Nahi Hai 🚫',
-                'Aapko Stock Management dekhne ki permission nahi di gayi hai.',
-                backgroundColor: Colors.red,
-                colorText: Colors.white,
-                snackPosition: SnackPosition.BOTTOM,
-              );
-              return;
-            }
-            // ✅ Reports permission check
-            if (index == 3 && !_canViewReportsQuick) {
-              Get.snackbar(
-                'Access Nahi Hai 🚫',
-                'Aapko reports dekhne ki permission nahi di gayi hai.',
-                backgroundColor: Colors.red,
-                colorText: Colors.white,
-                snackPosition: SnackPosition.BOTTOM,
-              );
-              return;
-            }
-            // ✅ ADD — Lifting permission check
-            if (index == 4 && !_canViewLifting) {
-              Get.snackbar(
-                'Access Nahi Hai 🚫',
-                'Aapko Lifting dekhne ki permission nahi di gayi hai.',
-                backgroundColor: Colors.red,
-                colorText: Colors.white,
-                snackPosition: SnackPosition.BOTTOM,
-              );
-              return;
-            }
-            if (index == 3) {
-              Get.to(() => const ReportsScreen());
-            } else {
-              setState(() => _currentIndex = index);
-            }
-          },
-          type: BottomNavigationBarType.fixed,
-          selectedItemColor: primaryGreen,
-          unselectedItemColor: Colors.grey,
-          selectedLabelStyle: const TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 11,
-          ),
-          items: [
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.home),
-              label: 'Home',
-            ),
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.people),
-              label: 'Farmers',
-            ),
-            // ✅ ADD — Stock item with permission-based icon color
-            BottomNavigationBarItem(
-              icon: Icon(
-                Icons.inventory_2,
-                color: _canViewStockManagement ? null : Colors.grey.shade400,
-              ),
-              label: 'Stock',
-            ),
-            // ✅ Reports item with permission-based icon color
-            BottomNavigationBarItem(
-              icon: Icon(
-                Icons.bar_chart,
-                color: _canViewReportsQuick ? null : Colors.grey.shade400,
-              ),
-              label: 'Reports',
-            ),
-            // ✅ ADD — Lifting item with permission-based icon color
-            BottomNavigationBarItem(
-              icon: Icon(
-                Icons.upgrade_rounded,
-                color: _canViewLifting ? null : Colors.grey.shade400,
-              ),
-              label: 'Lifting',
-            ),
-          ],
+        bottomNavigationBar: _buildMainBottomNav(_currentIndex, (index) {
+          if (index == 3) {
+            _openReports();
+          } else {
+            setState(() => _currentIndex = index);
+          }
+        }),
+      ),
+    );
+  }
+
+  // ✅ Common bottom bar — Home tabs aur Reports screen dono me same
+  Widget _buildMainBottomNav(int currentIndex, void Function(int) onSelect) {
+    return BottomNavigationBar(
+      currentIndex: currentIndex,
+      onTap: (index) {
+        // ✅ ADD — Stock Management permission check
+        if (index == 2 && !_canViewStockManagement) {
+          Get.snackbar(
+            'Access Nahi Hai 🚫',
+            'Aapko Stock Management dekhne ki permission nahi di gayi hai.',
+            backgroundColor: Colors.red,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.BOTTOM,
+          );
+          return;
+        }
+        // ✅ Reports permission check
+        if (index == 3 && !_canViewReportsQuick) {
+          Get.snackbar(
+            'Access Nahi Hai 🚫',
+            'Aapko reports dekhne ki permission nahi di gayi hai.',
+            backgroundColor: Colors.red,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.BOTTOM,
+          );
+          return;
+        }
+        // ✅ ADD — Lifting permission check
+        if (index == 4 && !_canViewLifting) {
+          Get.snackbar(
+            'Access Nahi Hai 🚫',
+            'Aapko Lifting dekhne ki permission nahi di gayi hai.',
+            backgroundColor: Colors.red,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.BOTTOM,
+          );
+          return;
+        }
+        onSelect(index);
+      },
+      type: BottomNavigationBarType.fixed,
+      selectedItemColor: primaryGreen,
+      unselectedItemColor: Colors.grey,
+      selectedLabelStyle: const TextStyle(
+        fontWeight: FontWeight.bold,
+        fontSize: 11,
+      ),
+      items: [
+        const BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
+        const BottomNavigationBarItem(
+          icon: Icon(Icons.people),
+          label: 'Farmers',
         ),
+        // ✅ ADD — Stock item with permission-based icon color
+        BottomNavigationBarItem(
+          icon: Icon(
+            Icons.inventory_2,
+            color: _canViewStockManagement ? null : Colors.grey.shade400,
+          ),
+          label: 'Stock',
+        ),
+        // ✅ Reports item with permission-based icon color
+        BottomNavigationBarItem(
+          icon: Icon(
+            Icons.bar_chart,
+            color: _canViewReportsQuick ? null : Colors.grey.shade400,
+          ),
+          label: 'Reports',
+        ),
+        // ✅ ADD — Lifting item with permission-based icon color
+        BottomNavigationBarItem(
+          icon: Icon(
+            Icons.upgrade_rounded,
+            color: _canViewLifting ? null : Colors.grey.shade400,
+          ),
+          label: 'Lifting',
+        ),
+      ],
+    );
+  }
+
+  // ✅ Reports ab bottom bar ke saath khulta hai
+  void _openReports() {
+    Get.to(
+      () => Scaffold(
+        body: const ReportsScreen(),
+        bottomNavigationBar: _buildMainBottomNav(3, (i) {
+          if (i == 3) return;
+          Get.back();
+          setState(() => _currentIndex = i);
+        }),
       ),
     );
   }
@@ -5820,7 +5840,7 @@ class _HomeScreenState extends State<HomeScreen>
                         'Reports',
                         Colors.blue,
                         onTap: () {
-                          Get.to(() => const ReportsScreen());
+                          _openReports();
                         },
                       ),
                       const SizedBox(width: 10),
@@ -6608,7 +6628,9 @@ class _HomeScreenState extends State<HomeScreen>
                                           fontWeight: FontWeight.w600,
                                         ),
                                       ),
-                                      if (feedTotalKgText(feedType).isNotEmpty) ...[
+                                      if (feedTotalKgText(
+                                        feedType,
+                                      ).isNotEmpty) ...[
                                         const SizedBox(width: 8),
                                         Text(
                                           feedTotalKgText(feedType),

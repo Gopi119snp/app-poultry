@@ -13768,3 +13768,944 @@ class _AllocateMedicineToFarmerScreenState
     );
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 🐣 FARMER PROFILE → "NAYA BATCH SHURU KARO" → CHICKS PURCHASE SE ALLOCATE
+//
+// Ab farmer ke profile se batch seedha nahi banta. Pehle Chicks Purchase ke
+// lots dikhte hain (jinme chicks bache hain), lot chunne par sirf qty / rate /
+// date ka chhota form aata hai, aur save par:
+//   1. us lot me Company allocation record banta hai (batchId, farmerId ke saath)
+//   2. farmer ka naya batch banta hai (chicksSource: 'company')
+// Isse reports me chicks ka company cost hamesha sahi aata hai.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// HomeScreen apna "Naya Chicks Purchase" form yahan register karta hai, taaki
+/// farmer profile se bhi wahi same form khul sake.
+Future<void> Function()? chicksPurchaseFormLauncher;
+
+class ChicksLotPickerScreen extends StatefulWidget {
+  final Map<String, dynamic> farmer;
+
+  /// true ho to lot chunne par allocate form nahi khulta — chuna hua
+  /// ChicksPurchase wapas return hota hai (batch edit me "dusre lot se lo" ke liye)
+  final bool selectOnly;
+
+  /// selectOnly mode me: itne chicks se kam bacha ho to lot disable dikhega
+  final double minRemaining;
+
+  const ChicksLotPickerScreen({
+    super.key,
+    required this.farmer,
+    this.selectOnly = false,
+    this.minRemaining = 0,
+  });
+
+  @override
+  State<ChicksLotPickerScreen> createState() => _ChicksLotPickerScreenState();
+}
+
+class _ChicksLotPickerScreenState extends State<ChicksLotPickerScreen>
+    with CloudSyncMixin {
+  List<ChicksPurchase> _lots = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    startCloudSync();
+  }
+
+  @override
+  void onCloudDataChanged() {
+    _load();
+  }
+
+  @override
+  void dispose() {
+    stopCloudSync();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final String? jsonStr = await CompanyStore.instance.getString(
+      'chicksPurchaseHistory',
+    );
+    final List<ChicksPurchase> loaded = [];
+    if (jsonStr != null) {
+      try {
+        for (final e in (json.decode(jsonStr) as List)) {
+          if (e is Map) {
+            try {
+              loaded.add(ChicksPurchase.fromMap(Map<String, dynamic>.from(e)));
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+    // Jin lots me chicks bache hain wo upar
+    final withStock = loaded.where((l) => l.remainingQty > 0).toList();
+    final noStock = loaded.where((l) => l.remainingQty <= 0).toList();
+    if (!mounted) return;
+    setState(() {
+      _lots = [...withStock, ...noStock];
+      _isLoading = false;
+    });
+  }
+
+  Future<void> _addPurchase() async {
+    final launcher = chicksPurchaseFormLauncher;
+    if (launcher == null) {
+      Get.snackbar(
+        'Error ⚠️',
+        'Purchase form abhi nahi khul sakta. Home screen se Purchase Expense → Chicks me add karo.',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    await launcher();
+    _load();
+  }
+
+  Future<void> _pick(ChicksPurchase lot) async {
+    if (widget.selectOnly) {
+      Navigator.of(context).pop(lot);
+      return;
+    }
+    final bool? saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            FarmerChicksAllocateScreen(farmer: widget.farmer, lot: lot),
+      ),
+    );
+    // ✅ Get.back() nahi — snackbar khula ho to Get.back() route ki jagah
+    // snackbar band kar deta hai aur batch screen nahi khulti thi.
+    if (saved == true && mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String name = widget.farmer['name']?.toString() ?? '';
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F5F5),
+      appBar: AppBar(
+        backgroundColor: Colors.orange.shade800,
+        foregroundColor: Colors.white,
+        title: Text(
+          widget.selectOnly
+              ? '🐣 Dusra Purchase Chuno'
+              : '🐣 Chicks Chuno — $name',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+      ),
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.green.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.green.shade200),
+            ),
+            child: Text(
+              widget.selectOnly
+                  ? 'Jis purchase se ${widget.minRemaining.toStringAsFixed(0)} chicks aur lene hain, uspar tap karo.'
+                  : 'Jis purchase se chicks dene hain, uspar tap karo.',
+              style: TextStyle(fontSize: 12, color: Colors.green.shade800),
+            ),
+          ),
+          PermissionGate(
+            moduleId: 'chicksPurchaseEntry',
+            action: 'add',
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: ElevatedButton.icon(
+                  onPressed: _addPurchase,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.orange.shade800,
+                  ),
+                  icon: const Icon(Icons.add, color: Colors.white),
+                  label: const Text(
+                    'Naya Chicks Purchase Add Karo',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : !_lots.any((l) => l.remainingQty > 0)
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'Koi purchase nahi hai jisme chicks bache hon.\nPehle "Naya Chicks Purchase Add Karo" dabao.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.black54),
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: _lots.length,
+                    itemBuilder: (context, i) => _lotCard(_lots[i]),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _lotCard(ChicksPurchase lot) {
+    final double remaining = lot.remainingQty;
+    final bool empty = remaining <= 0;
+    final bool tooLow =
+        widget.selectOnly && !empty && remaining < widget.minRemaining;
+    return Opacity(
+      opacity: (empty || tooLow) ? 0.5 : 1,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.orange.shade200, width: 1.2),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.orange.shade50,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(14),
+                  topRight: Radius.circular(14),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    lot.company,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      color: Colors.orange.shade900,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Breed: ${lot.breed} | Total: ${lot.totalQty.toStringAsFixed(0)} Chicks',
+                    style: const TextStyle(fontSize: 12, color: Colors.black54),
+                  ),
+                  Text(
+                    '🕒 ${formatHistoryDateTime(lot.date)}',
+                    style: const TextStyle(fontSize: 11, color: Colors.black45),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text.rich(
+                    TextSpan(
+                      text: 'Bacha: ',
+                      style: const TextStyle(fontSize: 12.5),
+                      children: [
+                        TextSpan(
+                          text: '${remaining.toStringAsFixed(0)} chicks',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: empty
+                                ? Colors.red.shade700
+                                : Colors.green.shade700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (tooLow)
+                    Text(
+                      'Itne chicks nahi hain',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.red.shade700,
+                      ),
+                    )
+                  else if (empty)
+                    Text(
+                      'Poora allocate ho gaya',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.red.shade700,
+                      ),
+                    )
+                  else
+                    ElevatedButton(
+                      onPressed: () => _pick(lot),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: PurchaseExpenseScreen.primaryGreen,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      child: Text(
+                        widget.selectOnly
+                            ? 'Is Purchase Se Lo'
+                            : 'Is Purchase Se Do',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class FarmerChicksAllocateScreen extends StatefulWidget {
+  final Map<String, dynamic> farmer;
+  final ChicksPurchase lot;
+  const FarmerChicksAllocateScreen({
+    super.key,
+    required this.farmer,
+    required this.lot,
+  });
+
+  @override
+  State<FarmerChicksAllocateScreen> createState() =>
+      _FarmerChicksAllocateScreenState();
+}
+
+class _FarmerChicksAllocateScreenState
+    extends State<FarmerChicksAllocateScreen> {
+  final TextEditingController _qtyCtrl = TextEditingController();
+  final TextEditingController _rateCtrl = TextEditingController(text: '40.00');
+  bool _rateEdited = false;
+  late DateTime _date;
+  late final DateTime? _lotDate;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lotDate = parseFlexibleDate(widget.lot.date);
+    _date = DateTime.now();
+    if (_lotDate != null && isBeforePurchaseDate(_date, _lotDate!)) {
+      _date = _lotDate!;
+    }
+    _loadSettlementRate();
+  }
+
+  @override
+  void dispose() {
+    _qtyCtrl.dispose();
+    _rateCtrl.dispose();
+    super.dispose();
+  }
+
+  // Settlement me save kiya hua chicks rate (Rule-1) — default yahi dikhega
+  Future<void> _loadSettlementRate() async {
+    try {
+      final String? r1Json = await CompanyStore.instance.getString(
+        'rule1SettlementConfig',
+      );
+      if (r1Json != null && r1Json.isNotEmpty) {
+        final Map<String, dynamic> r1 = json.decode(r1Json);
+        final double r = (r1['bigChicksRate'] ?? 40.0).toDouble();
+        if (!_rateEdited && mounted) {
+          setState(() => _rateCtrl.text = r.toStringAsFixed(2));
+        }
+      }
+    } catch (_) {}
+  }
+
+  double get _qty => double.tryParse(_qtyCtrl.text.trim()) ?? 0.0;
+  double get _rate => double.tryParse(_rateCtrl.text.trim()) ?? 0.0;
+
+  String? get _qtyError {
+    if (_qtyCtrl.text.trim().isEmpty) return null;
+    if (_qty <= 0 || _qty != _qty.roundToDouble()) {
+      return 'Chicks poori sankhya me daalo.';
+    }
+    if (_qty > widget.lot.remainingQty) {
+      return 'Purchase me sirf ${widget.lot.remainingQty.toStringAsFixed(0)} chicks bache hain.';
+    }
+    return null;
+  }
+
+  String? get _dateError {
+    if (_lotDate != null && isBeforePurchaseDate(_date, _lotDate!)) {
+      return 'Date purchase ki date (${_fmtDate(_lotDate!)}) se pehle nahi ho sakti.';
+    }
+    return null;
+  }
+
+  String _fmtDate(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+
+  Future<void> _pickDate() async {
+    final DateTime first = _lotDate != null
+        ? dateOnly(_lotDate!)
+        : DateTime(2020, 1, 1);
+    final DateTime last = DateTime.now();
+    DateTime initial = _date;
+    if (initial.isBefore(first)) initial = first;
+    if (initial.isAfter(last)) initial = last;
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: first,
+      lastDate: last.isBefore(first) ? first : last,
+    );
+    if (picked != null) setState(() => _date = picked);
+  }
+
+  void _err(String msg) {
+    Get.snackbar(
+      'Error ⚠️',
+      msg,
+      backgroundColor: Colors.red,
+      colorText: Colors.white,
+      duration: const Duration(seconds: 4),
+    );
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    if (_qty <= 0 || _qtyError != null) {
+      _err(_qtyError ?? 'Kitne chicks dene hain wo daalo.');
+      return;
+    }
+    if (_rate <= 0) {
+      _err('Farmer rate daalo.');
+      return;
+    }
+    if (_dateError != null) {
+      _err(_dateError!);
+      return;
+    }
+
+    setState(() => _saving = true);
+    try {
+      // 1. Farmer — fresh load
+      final List<Map<String, dynamic>> farmers = await CompanyStore.instance
+          .getJsonList('companyFarmers');
+      final String farmerId = widget.farmer['id']?.toString() ?? '';
+      final int fIdx = farmers.indexWhere(
+        (f) => f['id']?.toString() == farmerId,
+      );
+      if (fIdx == -1) {
+        _err('Farmer record nahi mila.');
+        return;
+      }
+      final Map<String, dynamic> f = farmers[fIdx];
+      final running = findRunningBatch(Map<String, dynamic>.from(f));
+      if (running != null) {
+        _err(
+          'Is farmer ka batch (${running['batchId']}) abhi chal raha hai. Pehle use end karo.',
+        );
+        return;
+      }
+
+      // 2. Purchase lot — fresh load, stock dobara check
+      final String? jsonStr = await CompanyStore.instance.getString(
+        'chicksPurchaseHistory',
+      );
+      List<dynamic> all = [];
+      if (jsonStr != null) {
+        try {
+          all = json.decode(jsonStr);
+        } catch (_) {}
+      }
+      final int idx = all.indexWhere(
+        (e) => e is Map && e['date']?.toString() == widget.lot.date,
+      );
+      if (idx == -1) {
+        _err(
+          'Ye purchase ab list me nahi mila. Screen refresh karke dobara try karo.',
+        );
+        return;
+      }
+      final Map<String, dynamic> lotMap = Map<String, dynamic>.from(
+        all[idx] as Map,
+      );
+      final List<Map<String, dynamic>> allocs = [
+        for (final a in ((lotMap['allocations'] as List?) ?? []))
+          if (a is Map) Map<String, dynamic>.from(a),
+      ];
+      final double totalQty =
+          (lotMap['quantity'] as num?)?.toDouble() ??
+          double.tryParse(lotMap['quantity']?.toString() ?? '') ??
+          0.0;
+      final double already = allocs.fold(
+        0.0,
+        (s, a) => s + ((a['qty'] as num?)?.toDouble() ?? 0.0),
+      );
+      final double remaining = totalQty - already;
+      if (_qty > remaining) {
+        _err(
+          'Purchase me ab sirf ${remaining.toStringAsFixed(0)} chicks bache hain.',
+        );
+        return;
+      }
+
+      // 3. Batch + allocation
+      final String allocatedByRole =
+          await SessionService.currentRole ?? 'Owner';
+      final String allocatedByName = await SessionService.currentName ?? '';
+
+      if (f['batches'] == null) f['batches'] = [];
+      final List<dynamic> batches = f['batches'] as List<dynamic>;
+      final String newBatchId = generateBatchId(Map<String, dynamic>.from(f));
+      batches.add({
+        'id': newBatchId,
+        'batchId': newBatchId,
+        'lotNumber': batches.length + 1,
+        'chicksCount': _qty.toInt(),
+        'chicksRate': _rate,
+        'totalChicksCost': (_qty * _rate).toStringAsFixed(2),
+        'supplier': widget.lot.company,
+        'startDate': formatDateForBatch(_date.toIso8601String()),
+        'status': 'ACTIVE',
+        'chicksSource': 'company',
+        'purchaseKey': widget.lot.date,
+        'createdOn': DateTime.now().toIso8601String(),
+        'dailyEntries': [],
+      });
+
+      final String farmerName = f['name']?.toString() ?? 'Unknown';
+      final String mobile = f['phone']?.toString() ?? 'No Mobile';
+      final String location = f['district']?.toString() ?? 'No Location';
+      allocs.add({
+        'name': '$farmerName - $mobile - $location',
+        'mobile': '',
+        'qty': _qty,
+        'rate': _rate,
+        'paid': 0.0,
+        'type': 'Company',
+        'allocatedOn': _date.toIso8601String(),
+        'allocatedByName': allocatedByName,
+        'allocatedByRole': allocatedByRole,
+        'farmerId': farmerId,
+        'batchId': newBatchId,
+      });
+      all[idx]['allocations'] = allocs;
+
+      await CompanyStore.instance.setString(
+        'chicksPurchaseHistory',
+        json.encode(all),
+      );
+      await CompanyStore.instance.saveJsonList('companyFarmers', farmers);
+
+      ActivityLogger.log(
+        actionType: 'ALLOCATE',
+        module: 'Batch',
+        message:
+            'Chicks lot "${widget.lot.company}" me se ${_qty.toStringAsFixed(0)} chicks $farmerName ko allocate hue (batch $newBatchId)',
+      );
+
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+      Get.snackbar(
+        'Success ✅',
+        'Batch $newBatchId shuru ho gaya!',
+        backgroundColor: Colors.green,
+        colorText: Colors.white,
+      );
+    } catch (e) {
+      _err('Save nahi hua: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String name = widget.farmer['name']?.toString() ?? '';
+    final double qty = _qty;
+    final double rate = _rate;
+    final bool valid = qty > 0 && rate > 0 && _qtyError == null;
+    final double companyCost = widget.lot.effectiveRate;
+    final double margin = valid ? qty * (rate - companyCost) : 0;
+
+    return Scaffold(
+      backgroundColor: Colors.grey.shade50,
+      appBar: AppBar(
+        backgroundColor: PurchaseExpenseScreen.primaryGreen,
+        foregroundColor: Colors.white,
+        title: Text(
+          '🐣 $name ko Chicks Do',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.orange.shade200),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.lot.company,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.orange.shade900,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Purchase: ${formatHistoryDateTime(widget.lot.date)}\nBacha: ${widget.lot.remainingQty.toStringAsFixed(0)} chicks',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.orange.shade900,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              _label('Kitne Chicks Dene Hain *'),
+              TextField(
+                controller: _qtyCtrl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: _dec('e.g. 1000', _qtyError),
+              ),
+              const SizedBox(height: 14),
+              _label('Farmer Rate (₹ per chick) *'),
+              TextField(
+                controller: _rateCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                onChanged: (_) {
+                  _rateEdited = true;
+                  setState(() {});
+                },
+                decoration: _dec('e.g. 40', null),
+              ),
+              const SizedBox(height: 14),
+              _label('Date *'),
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: _pickDate,
+                child: InputDecorator(
+                  decoration: _dec(null, _dateError).copyWith(
+                    prefixIcon: const Icon(
+                      Icons.calendar_today_rounded,
+                      size: 18,
+                    ),
+                  ),
+                  child: Text(
+                    _fmtDate(_date),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              if (valid) ...[
+                const SizedBox(height: 14),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.green.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.green.shade200),
+                  ),
+                  child: Text(
+                    'Batch ka Chicks Cost: ₹${(qty * rate).toStringAsFixed(2)}\n'
+                    'Company cost ₹${companyCost.toStringAsFixed(2)}/chick → '
+                    'margin ₹${(rate - companyCost).toStringAsFixed(2)}/chick = '
+                    '₹${margin.toStringAsFixed(0)}',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.5,
+                      color: Colors.green.shade800,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _saving ? null : _save,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: PurchaseExpenseScreen.primaryGreen,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: _saving
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2.5,
+                          ),
+                        )
+                      : const Text(
+                          '✔ Allocate Karke Batch Shuru Karo',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 30),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _label(String t) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(
+      t,
+      style: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: Colors.black54,
+      ),
+    ),
+  );
+
+  InputDecoration _dec(String? hint, String? error) => InputDecoration(
+    hintText: hint,
+    errorText: error,
+    errorMaxLines: 3,
+    filled: true,
+    fillColor: Colors.white,
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: Colors.grey.shade300),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: Colors.grey.shade300),
+    ),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 🔄 BATCH EDIT → CHICKS PURCHASE LOT SYNC
+//
+// Batch ka chicks count / start date edit hone par us batch ki Company
+// allocation(s) (chicksPurchaseHistory me, batchId se link) bhi badalti hain:
+//   • chicks kam  → allocation ghatti hai, lot me chicks wapas jud jaate hain
+//   • chicks zyada → pehle usi lot se; wahan kam pade to needsOtherLot=true
+//                    aata hai, aur extraLot dene par baaki chicks us lot se
+//   • start date  → allocation ki date bhi badalti hai (lot date se pehle nahi)
+// needsOtherLot / error par KUCH bhi write nahi hota.
+// ═══════════════════════════════════════════════════════════════════════════
+class ChicksAllocSyncResult {
+  final String? error;
+  final bool needsOtherLot;
+  final double shortfall;
+  final double primaryAvail;
+  final String primaryCompany;
+  final bool noAllocations;
+  const ChicksAllocSyncResult({
+    this.error,
+    this.needsOtherLot = false,
+    this.shortfall = 0,
+    this.primaryAvail = 0,
+    this.primaryCompany = '',
+    this.noAllocations = false,
+  });
+}
+
+Future<ChicksAllocSyncResult> syncBatchChicksAllocation({
+  required String batchId,
+  required int newCount,
+  required DateTime newDate,
+  ChicksPurchase? extraLot,
+}) async {
+  if (batchId.isEmpty) {
+    return const ChicksAllocSyncResult(noAllocations: true);
+  }
+  final String? jsonStr = await CompanyStore.instance.getString(
+    'chicksPurchaseHistory',
+  );
+  List<dynamic> all = [];
+  if (jsonStr != null) {
+    try {
+      all = json.decode(jsonStr);
+    } catch (_) {}
+  }
+
+  double numOf(dynamic v) =>
+      v is num ? v.toDouble() : (double.tryParse(v?.toString() ?? '') ?? 0.0);
+
+  // Har purchase ki allocations ko Map list me normalize karo
+  final Map<int, List<Map<String, dynamic>>> allocsOf = {};
+  for (int i = 0; i < all.length; i++) {
+    if (all[i] is! Map) continue;
+    final Map<String, dynamic> e = Map<String, dynamic>.from(all[i] as Map);
+    final List<Map<String, dynamic>> al = [
+      for (final a in ((e['allocations'] as List?) ?? []))
+        if (a is Map) Map<String, dynamic>.from(a),
+    ];
+    e['allocations'] = al;
+    all[i] = e;
+    allocsOf[i] = al;
+  }
+
+  double remainingOf(int pi) =>
+      numOf(all[pi]['quantity']) -
+      allocsOf[pi]!.fold(0.0, (s, a) => s + numOf(a['qty']));
+
+  // Is batch ki Company allocations — (purchaseIdx, alloc map)
+  final List<MapEntry<int, Map<String, dynamic>>> mine = [];
+  for (int i = 0; i < all.length; i++) {
+    for (final a in (allocsOf[i] ?? <Map<String, dynamic>>[])) {
+      if ((a['type']?.toString() ?? '').toLowerCase() == 'company' &&
+          a['batchId']?.toString() == batchId) {
+        mine.add(MapEntry(i, a));
+      }
+    }
+  }
+  if (mine.isEmpty) return const ChicksAllocSyncResult(noAllocations: true);
+
+  // Date check — kisi bhi lot ki date se pehle nahi
+  for (final m in mine) {
+    final DateTime? lotDate = parseFlexibleDate(all[m.key]['date']?.toString());
+    if (lotDate != null && isBeforePurchaseDate(newDate, lotDate)) {
+      return ChicksAllocSyncResult(
+        error:
+            'Start Date chicks purchase ki date (${lotDate.day.toString().padLeft(2, '0')}/${lotDate.month.toString().padLeft(2, '0')}/${lotDate.year}) se pehle nahi ho sakti.',
+      );
+    }
+  }
+
+  final double allocTotal = mine.fold(0.0, (s, m) => s + numOf(m.value['qty']));
+  final double delta = newCount - allocTotal;
+  final String newDateIso = newDate.toIso8601String();
+
+  if (delta < 0) {
+    // Kam karo — sabse naye allocation se pehle
+    double need = -delta;
+    for (final m in mine.reversed) {
+      if (need <= 0) break;
+      final double q = numOf(m.value['qty']);
+      final double take = q < need ? q : need;
+      m.value['qty'] = q - take;
+      need -= take;
+    }
+    for (final m in mine) {
+      if (numOf(m.value['qty']) <= 0) {
+        allocsOf[m.key]!.removeWhere((a) => identical(a, m.value));
+      }
+    }
+  } else if (delta > 0) {
+    final MapEntry<int, Map<String, dynamic>> primary = mine.last;
+    final double primRem = remainingOf(primary.key);
+    if (primRem >= delta) {
+      primary.value['qty'] = numOf(primary.value['qty']) + delta;
+    } else {
+      final double shortfall = delta - primRem;
+      if (extraLot == null) {
+        return ChicksAllocSyncResult(
+          needsOtherLot: true,
+          shortfall: shortfall,
+          primaryAvail: primRem < 0 ? 0 : primRem,
+          primaryCompany: all[primary.key]['company']?.toString() ?? '',
+        );
+      }
+      final int xi = all.indexWhere(
+        (e) => e is Map && e['date']?.toString() == extraLot.date,
+      );
+      if (xi == -1) {
+        return const ChicksAllocSyncResult(
+          error: 'Dusra purchase list me nahi mila. Dobara try karo.',
+        );
+      }
+      if (xi == primary.key) {
+        return const ChicksAllocSyncResult(
+          error: 'Is purchase me chicks nahi hain. Koi dusra purchase chuno.',
+        );
+      }
+      if (remainingOf(xi) < shortfall) {
+        return ChicksAllocSyncResult(
+          error:
+              'Dusre purchase me sirf ${remainingOf(xi).toStringAsFixed(0)} chicks bache hain, ${shortfall.toStringAsFixed(0)} chahiye.',
+        );
+      }
+      final DateTime? xDate = parseFlexibleDate(all[xi]['date']?.toString());
+      if (xDate != null && isBeforePurchaseDate(newDate, xDate)) {
+        return const ChicksAllocSyncResult(
+          error:
+              'Dusre purchase ki date batch ki Start Date se baad ki hai. Koi purana purchase chuno.',
+        );
+      }
+      if (primRem > 0) {
+        primary.value['qty'] = numOf(primary.value['qty']) + primRem;
+      }
+      final Map<String, dynamic> extra = Map<String, dynamic>.from(
+        primary.value,
+      );
+      extra.remove('id');
+      extra.remove('allocationId');
+      extra['qty'] = shortfall;
+      extra['allocatedOn'] = newDateIso;
+      allocsOf[xi]!.add(extra);
+    }
+  }
+
+  // Date badli ho to saari allocations ki allocatedOn bhi badlo
+  for (final m in mine) {
+    final DateTime? cur = parseFlexibleDate(m.value['allocatedOn']?.toString());
+    if (cur == null || dateOnly(cur) != dateOnly(newDate)) {
+      m.value['allocatedOn'] = newDateIso;
+    }
+  }
+
+  await CompanyStore.instance.setString(
+    'chicksPurchaseHistory',
+    json.encode(all),
+  );
+  return const ChicksAllocSyncResult();
+}

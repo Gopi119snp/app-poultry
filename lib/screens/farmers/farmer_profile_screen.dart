@@ -8,7 +8,8 @@ import 'dart:io';
 import 'package:image_picker/image_picker.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'batch_detail_screen.dart';
-import 'batch_create_screen.dart';
+import '../home/purchase_expense_screen.dart'
+    show ChicksLotPickerScreen, ChicksPurchase, syncBatchChicksAllocation;
 import 'farmer_report_screen.dart';
 import '../../services/permission_service.dart';
 import '../../services/session_service.dart';
@@ -670,6 +671,7 @@ class _FarmerProfileScreenState extends State<FarmerProfileScreen>
     bool farmerFound = false;
     bool batchFound = false;
     bool blockedHasEntries = false;
+    String editedBatchId = '';
     for (var f in farmersList) {
       if (f['id'] == widget.farmer['id']) {
         farmerFound = true;
@@ -687,6 +689,7 @@ class _FarmerProfileScreenState extends State<FarmerProfileScreen>
               blockedHasEntries = true;
               break;
             }
+            editedBatchId = (b['batchId'] ?? b['id'] ?? '').toString();
             b['chicksCount'] = parsedChicks;
             b['startDate'] = startDate;
             double rate = double.tryParse(b['chicksRate'].toString()) ?? 40.0;
@@ -720,6 +723,49 @@ class _FarmerProfileScreenState extends State<FarmerProfileScreen>
       return;
     }
 
+    // ✅ Chicks Purchase lot ke saath sync — chicks badhane/ghatane par
+    // lot ka bacha hua stock aur allocation bhi badlega.
+    var sync = await syncBatchChicksAllocation(
+      batchId: editedBatchId,
+      newCount: parsedChicks,
+      newDate: parsedDate,
+    );
+    if (sync.needsOtherLot) {
+      final bool wantOther = await _askOtherLot(
+        shortfall: sync.shortfall,
+        primaryAvail: sync.primaryAvail,
+        primaryCompany: sync.primaryCompany,
+      );
+      if (!wantOther || !mounted) return;
+      final ChicksPurchase? extraLot = await Navigator.of(context)
+          .push<ChicksPurchase>(
+            MaterialPageRoute(
+              builder: (_) => ChicksLotPickerScreen(
+                farmer: widget.farmer,
+                selectOnly: true,
+                minRemaining: sync.shortfall,
+              ),
+            ),
+          );
+      if (extraLot == null) return;
+      sync = await syncBatchChicksAllocation(
+        batchId: editedBatchId,
+        newCount: parsedChicks,
+        newDate: parsedDate,
+        extraLot: extraLot,
+      );
+    }
+    if (sync.error != null) {
+      Get.snackbar(
+        'Edit Nahi Hua ⚠️',
+        sync.error!,
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+        duration: const Duration(seconds: 5),
+      );
+      return;
+    }
+
     await CompanyStore.instance.saveJsonList('companyFarmers', farmersList);
 
     // 🛑 NAYA CODE: Activity Logger
@@ -742,6 +788,49 @@ class _FarmerProfileScreenState extends State<FarmerProfileScreen>
       colorText: Colors.white,
       snackPosition: SnackPosition.BOTTOM,
     );
+  }
+
+  Future<bool> _askOtherLot({
+    required double shortfall,
+    required double primaryAvail,
+    required String primaryCompany,
+  }) async {
+    final String have = primaryAvail <= 0
+        ? 'is purchase me ab chicks bache hi nahi hain'
+        : 'is purchase me sirf ${primaryAvail.toStringAsFixed(0)} chicks bache hain';
+    final bool? res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'Chicks kam hain ⚠️',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+        content: Text(
+          '"$primaryCompany" $have.\n\n'
+          'Baaki ${shortfall.toStringAsFixed(0)} chicks kisi dusre purchase se le sakte ho.',
+          style: const TextStyle(fontSize: 13.5, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: primaryGreen),
+            child: const Text(
+              'Dusre Purchase Se Lo',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return res == true;
   }
 
   Future<void> _startNewBatchDataSave() async {
@@ -2827,7 +2916,9 @@ class _FarmerProfileScreenState extends State<FarmerProfileScreen>
                           ElevatedButton.icon(
                             onPressed: () async {
                               final result = await Get.to(
-                                () => BatchCreateScreen(farmer: _currentFarmer),
+                                () => ChicksLotPickerScreen(
+                                  farmer: _currentFarmer,
+                                ),
                               );
                               if (result == true) {
                                 await _checkActiveBatchStatus();

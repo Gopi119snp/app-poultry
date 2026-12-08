@@ -4,7 +4,7 @@
 ; Banane ke liye pehle "flutter build windows --release" chalao.
 
 #define MyAppName "Tracko"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.0.3"
 #define MyAppExe "poultrypro.exe"
 
 [Setup]

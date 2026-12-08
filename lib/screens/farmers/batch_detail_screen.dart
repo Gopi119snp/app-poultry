@@ -25,7 +25,8 @@ import '../../../utils/performance_alert_engine.dart';
 import 'daily_update_list_screen.dart';
 import '../../../services/permission_service.dart';
 import '../../../services/activity_logger.dart';
-import '../home/purchase_expense_screen.dart' show ensureFeedStockMigrated;
+import '../home/purchase_expense_screen.dart'
+    show ensureFeedStockMigrated, computeFeedRemaining, feedReturnAvailable;
 
 // =============================================================================
 // BATCH DETAIL & DAILY DATA ENTRY SCREEN
@@ -132,6 +133,8 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
   bool _canAddMedicine = false;
   bool _canViewDailyUpdateList = false;
   bool _canAddReturnFeed = false;
+  bool _canEditEntries = false; // ✅ NEW: Return/Sale/Din ki Entry edit
+  final ValueNotifier<int> _entriesVersion = ValueNotifier<int>(0);
   bool _canAddBatchEnd = false;
 
   // ✅ Company Farmer ke liye ye screen HAMESHA read-only hai — permission_
@@ -251,6 +254,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
         _canViewDailyUpdateList = true; // read-only history dekhna theek hai
         _canAddReturnFeed = false;
         _canAddBatchEnd = false;
+        _canEditEntries = false;
       });
       return;
     }
@@ -267,6 +271,11 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
     );
     final returnFeed = await PermissionService.can('feedReturn', 'add');
     final batchEnd = await PermissionService.can('batchEnd', 'add');
+    bool entryEdit = false;
+    try {
+      entryEdit = await PermissionService.can('batchEntryEdit', 'edit');
+    } catch (_) {}
+    if (widget.userRole.toLowerCase() == 'owner') entryEdit = true;
 
     if (!mounted) return;
     setState(() {
@@ -279,6 +288,7 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
       _canViewDailyUpdateList = dailyUpdateList;
       _canAddReturnFeed = returnFeed;
       _canAddBatchEnd = batchEnd;
+      _canEditEntries = entryEdit;
     });
   }
 
@@ -7375,6 +7385,29 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
                   ),
                 ),
               ),
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 44,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primaryGreen,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    icon: const Icon(Icons.table_chart_rounded, size: 20),
+                    label: const Text(
+                      'Data Sheets — Poora Batch History',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    onPressed: _openDataSheets,
+                  ),
+                ),
+              ),
               const SizedBox(height: 10),
             ],
 
@@ -7413,459 +7446,31 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
                       horizontal: 16,
                       vertical: 6,
                     ),
-                    itemCount: _dailyEntries.length,
+                    itemCount: _dailyEntries.length > 3
+                        ? 3
+                        : _dailyEntries.length,
                     itemBuilder: (context, index) {
-                      final logRow =
-                          _dailyEntries[_dailyEntries.length - 1 - index];
-                      String rowType = logRow['type'].toString().toLowerCase();
-
-                      if (rowType == 'sale') {
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            side: const BorderSide(
-                              color: Colors.orange,
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Container(
-                            color: Colors.orange.withOpacity(0.02),
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Text(
-                                      '💰 Sales Entry Successfully',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 13,
-                                        color: Colors.orange,
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    Text(
-                                      '${logRow['date']}',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.black54,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const Divider(color: Colors.orange, height: 16),
-                                Text(
-                                  '👤 Buyer Name: ${logRow['buyerName']}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      '🐥 Sold: ${logRow['chicksSold']} pcs',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    Text(
-                                      '⚖️ Total Wt: ${logRow['totalWeightSold']} kg',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    Text(
-                                      '🏷️ Rate: ₹${logRow['pricePerKg']}/kg',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      '🐔 Avg Weight: ${logRow['avgWeightSold']} kg',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: Colors.black54,
-                                        fontStyle: FontStyle.italic,
-                                      ),
-                                    ),
-                                    Text(
-                                      'Total Cash Received: ₹${logRow['totalMoney']}',
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.green,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Align(
-                                  alignment: Alignment.bottomRight,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.orange.shade50,
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                        color: Colors.orange.shade200,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      'By: ${logRow['enteredBy'] ?? 'Staff'}',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: Colors.orange.shade900,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }
-
-                      if (rowType == 'medicine') {
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            side: const BorderSide(
-                              color: Colors.purple,
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Container(
-                            color: Colors.purple.withOpacity(0.01),
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Text(
-                                      '💊 Medicine Administered',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 13,
-                                        color: Colors.purple,
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    Text(
-                                      '${logRow['date']}',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.black54,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const Divider(color: Colors.purple, height: 16),
-                                Text(
-                                  '🧪 Item Name: ${logRow['medicineName']}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                    color: Colors.black87,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      '📦 Vol/Qty: ${logRow['quantity']} ${logRow['unit']}',
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.black54,
-                                      ),
-                                    ),
-                                    Text(
-                                      'Exp Price: ₹${(double.tryParse(logRow['price'].toString()) ?? 0.0).toStringAsFixed(2)}',
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.purple,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Align(
-                                  alignment: Alignment.bottomRight,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.purple.shade50,
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      'By: ${logRow['enteredBy'] ?? 'Staff'}',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: Colors.purple.shade900,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }
-
-                      // ── COST ENTRY CARD ─────────────────────────────
-                      if (rowType == 'cost') {
-                        // 🛑 NAYA CODE: GestureDetector add kiya gaya
-                        return GestureDetector(
-                          onTap: () => _showCostEntryDetailsDialog(logRow),
-                          child: Card(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              side: BorderSide(color: Colors.grey.shade200),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Text(
-                                        '📅 Din ki Entry: ${logRow['date']}',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                          color: Colors.black87,
-                                        ),
-                                      ),
-                                      const Spacer(),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 3,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: Colors.grey.shade100,
-                                          borderRadius: BorderRadius.circular(
-                                            6,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          'By: ${logRow['enteredBy'] ?? 'Staff'}',
-                                          style: const TextStyle(
-                                            fontSize: 10,
-                                            color: Colors.black54,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                      // 🛑 NAYA CODE: Ek chhota arrow taaki pata chale ye clickable hai
-                                      const SizedBox(width: 8),
-                                      Icon(
-                                        Icons.arrow_forward_ios_rounded,
-                                        size: 12,
-                                        color: Colors.grey.shade400,
-                                      ),
-                                    ],
-                                  ),
-                                  const Divider(
-                                    color: Color(0xFFF5F5F5),
-                                    height: 16,
-                                  ),
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      _buildLogMetricRow(
-                                        '⚖️ Avg Weight',
-                                        '${_weightLabel(logRow['weight'])} kg',
-                                      ),
-                                      _buildLogMetricRow(
-                                        '💀 Mortality',
-                                        '${logRow['mortality']}',
-                                      ),
-                                      _buildLogMetricRow(
-                                        (int.tryParse(
-                                                      logRow['feed'].toString(),
-                                                    ) ??
-                                                    0) <
-                                                0
-                                            ? '📦 Feed Correction ❌'
-                                            : '📦 Feed Bags Arrived',
-                                        '${logRow['feed']} Bag'
-                                        '${logRow['feedTotalKg'] is num ? ' (${(logRow['feedTotalKg'] as num).toStringAsFixed(1)} KG)' : ''}',
-                                      ),
-                                    ],
-                                  ),
-                                  if ((logRow['remainingFeed'] ?? '')
-                                      .toString()
-                                      .trim()
-                                      .isNotEmpty) ...[
-                                    const SizedBox(height: 6),
-                                    Row(
-                                      children: [
-                                        const Icon(
-                                          Icons.inventory_2_outlined,
-                                          size: 14,
-                                          color: Colors.blueGrey,
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          'Farm Stock Balance Checked: ${logRow['remainingFeed']} Bags bache hain',
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                            color: Colors.blueGrey,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                  if (logRow['hasMismatch'] == true) ...[
-                                    const SizedBox(height: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 6,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Colors.red.shade50,
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(
-                                          color: Colors.red.shade300,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          const Icon(
-                                            Icons.error_outline,
-                                            size: 14,
-                                            color: Colors.red,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Expanded(
-                                            child: Text(
-                                              '⚠️ Photo Mismatch: '
-                                              '${logRow['mismatchReason'] ?? 'Entered value photo se match nahi hua'}',
-                                              style: TextStyle(
-                                                fontSize: 10.5,
-                                                color: Colors.red.shade800,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-
-                      // ── ✅ NEW: RETURN FEED CARD ──────────────────────────
-                      if (rowType == 'returnfeed') {
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            side: const BorderSide(
-                              color: Colors.teal,
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Container(
-                            color: Colors.teal.withOpacity(0.02),
-                            padding: const EdgeInsets.all(14),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.assignment_return_rounded,
-                                  color: Colors.teal,
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      const Text(
-                                        '↩️ Return Feed',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13,
-                                          color: Colors.teal,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        '${logRow['returnFeedKg']} KG farm se waapas aaya',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.black87,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Text(
-                                  '${logRow['date']}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.black54,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }
-
-                      // fallback if any other type
-                      return const SizedBox.shrink();
+                      return _buildLogCard(
+                        context,
+                        _dailyEntries[_dailyEntries.length - 1 - index],
+                      );
                     },
                   ),
+            if (_dailyEntries.length > 3)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    onPressed: _openDataSheets,
+                    icon: const Icon(Icons.list_alt_rounded),
+                    label: Text(
+                      'Sab ${_dailyEntries.length} entries dekho',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -7925,6 +7530,1296 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
       ],
     );
   }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // ✅ NEW: Batch log card (batch screen + Data Sheets screen dono me use)
+  // ═══════════════════════════════════════════════════════════════════════
+  Widget _buildLogCard(BuildContext context, dynamic logRow) {
+    String rowType = logRow['type'].toString().toLowerCase();
+
+    if (rowType == 'sale') {
+      return Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Colors.orange, width: 1.2),
+        ),
+        child: Container(
+          color: Colors.orange.withOpacity(0.02),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Text(
+                    '💰 Sales Entry Successfully',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: Colors.orange,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${logRow['date']}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.black54,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  if (_canEditEntries)
+                    _editIconBtn(() => _showEditSaleDialog(logRow)),
+                ],
+              ),
+              const Divider(color: Colors.orange, height: 16),
+              Text(
+                '👤 Buyer Name: ${logRow['buyerName']}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '🐥 Sold: ${logRow['chicksSold']} pcs',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    '⚖️ Total Wt: ${logRow['totalWeightSold']} kg',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    '🏷️ Rate: ₹${logRow['pricePerKg']}/kg',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '🐔 Avg Weight: ${logRow['avgWeightSold']} kg',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Colors.black54,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                  Text(
+                    'Total Cash Received: ₹${logRow['totalMoney']}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.green,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.bottomRight,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade50,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: Colors.orange.shade200),
+                  ),
+                  child: Text(
+                    'By: ${logRow['enteredBy'] ?? 'Staff'}',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: Colors.orange.shade900,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (rowType == 'medicine') {
+      return Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Colors.purple, width: 1.2),
+        ),
+        child: Container(
+          color: Colors.purple.withOpacity(0.01),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Text(
+                    '💊 Medicine Administered',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: Colors.purple,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${logRow['date']}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.black54,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(color: Colors.purple, height: 16),
+              Text(
+                '🧪 Item Name: ${logRow['medicineName']}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                  color: Colors.black87,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '📦 Vol/Qty: ${logRow['quantity']} ${logRow['unit']}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.black54,
+                    ),
+                  ),
+                  Text(
+                    'Exp Price: ₹${(double.tryParse(logRow['price'].toString()) ?? 0.0).toStringAsFixed(2)}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.purple,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.bottomRight,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.purple.shade50,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    'By: ${logRow['enteredBy'] ?? 'Staff'}',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: Colors.purple.shade900,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // ── COST ENTRY CARD ─────────────────────────────
+    if (rowType == 'cost') {
+      // 🛑 NAYA CODE: GestureDetector add kiya gaya
+      return GestureDetector(
+        onTap: () => _showCostEntryDetailsDialog(logRow),
+        child: Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: Colors.grey.shade200),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '📅 Din ki Entry: ${logRow['date']}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        'By: ${logRow['enteredBy'] ?? 'Staff'}',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Colors.black54,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (_canEditEntries) ...[
+                      const SizedBox(width: 4),
+                      _editIconBtn(() => _showEditCostDialog(logRow)),
+                    ],
+                    // 🛑 NAYA CODE: Ek chhota arrow taaki pata chale ye clickable hai
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 12,
+                      color: Colors.grey.shade400,
+                    ),
+                  ],
+                ),
+                const Divider(color: Color(0xFFF5F5F5), height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _buildLogMetricRow(
+                      '⚖️ Avg Weight',
+                      '${_weightLabel(logRow['weight'])} kg',
+                    ),
+                    _buildLogMetricRow(
+                      '💀 Mortality',
+                      '${logRow['mortality']}',
+                    ),
+                    _buildLogMetricRow(
+                      (int.tryParse(logRow['feed'].toString()) ?? 0) < 0
+                          ? '📦 Feed Correction ❌'
+                          : '📦 Feed Bags Arrived',
+                      '${logRow['feed']} Bag'
+                      '${logRow['feedTotalKg'] is num ? ' (${(logRow['feedTotalKg'] as num).toStringAsFixed(1)} KG)' : ''}',
+                    ),
+                  ],
+                ),
+                if ((logRow['remainingFeed'] ?? '')
+                    .toString()
+                    .trim()
+                    .isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.inventory_2_outlined,
+                        size: 14,
+                        color: Colors.blueGrey,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Farm Stock Balance Checked: ${logRow['remainingFeed']} Bags bache hain',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.blueGrey,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (logRow['hasMismatch'] == true) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.red.shade300),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.error_outline,
+                          size: 14,
+                          color: Colors.red,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '⚠️ Photo Mismatch: '
+                            '${logRow['mismatchReason'] ?? 'Entered value photo se match nahi hua'}',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: Colors.red.shade800,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    // ── ✅ NEW: RETURN FEED CARD ──────────────────────────
+    if (rowType == 'returnfeed') {
+      return Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Colors.teal, width: 1.2),
+        ),
+        child: Container(
+          color: Colors.teal.withOpacity(0.02),
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.assignment_return_rounded,
+                color: Colors.teal,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '↩️ Return Feed',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                        color: Colors.teal,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${logRow['returnFeedKg']} KG farm se waapas aaya${_feedTypeLabel(logRow['feedType'])}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.black87,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '${logRow['date']}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Colors.black54,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              if (_canEditEntries)
+                _editIconBtn(() => _showEditReturnFeedDialog(logRow)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // fallback if any other type
+    return const SizedBox.shrink();
+  }
+
+  String _feedTypeLabel(dynamic t) {
+    switch ((t ?? '').toString()) {
+      case 'starter':
+        return ' • 🐣 Starter';
+      case 'grower':
+        return ' • 🐥 Grower';
+      case 'finisher':
+        return ' • 🐔 Finisher';
+    }
+    return '';
+  }
+
+  void _openDataSheets() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => _BatchDataSheetsPage(owner: this)),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // ✅ NEW: EDIT — Return Feed / Sale / Din ki Entry
+  // ═══════════════════════════════════════════════════════════════════════
+  Widget _editIconBtn(VoidCallback onTap) => SizedBox(
+    width: 30,
+    height: 30,
+    child: IconButton(
+      padding: EdgeInsets.zero,
+      iconSize: 18,
+      tooltip: 'Edit',
+      icon: Icon(Icons.edit_rounded, color: Colors.blueGrey.shade600),
+      onPressed: onTap,
+    ),
+  );
+
+  DateTime _parseDMY(String s) {
+    final p = s.split('/');
+    if (p.length == 3) {
+      final d = int.tryParse(p[0]);
+      final m = int.tryParse(p[1]);
+      final y = int.tryParse(p[2]);
+      if (d != null && m != null && y != null) return DateTime(y, m, d);
+    }
+    return DateTime.now();
+  }
+
+  Widget _editDateField(
+    BuildContext ctx,
+    TextEditingController c,
+    StateSetter set,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        onTap: () async {
+          DateTime init = _parseDMY(c.text);
+          if (init.isAfter(DateTime.now())) init = DateTime.now();
+          final picked = await showDatePicker(
+            context: ctx,
+            initialDate: init,
+            firstDate: DateTime(2020),
+            lastDate: DateTime.now(),
+          );
+          if (picked != null) set(() => c.text = _formatDate(picked));
+        },
+        child: IgnorePointer(
+          child: TextField(
+            controller: c,
+            decoration: InputDecoration(
+              labelText: 'Date',
+              prefixIcon: const Icon(Icons.calendar_today_outlined),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _editField(
+    TextEditingController c,
+    String label, {
+    TextInputType? kb,
+    StateSetter? set,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TextField(
+        controller: c,
+        keyboardType:
+            kb ?? const TextInputType.numberWithOptions(decimal: true),
+        onChanged: (_) => set?.call(() {}),
+        decoration: InputDecoration(
+          labelText: label,
+          isDense: true,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      ),
+    );
+  }
+
+  void _editSnack(String title, String msg, {bool ok = false}) {
+    Get.snackbar(
+      title,
+      msg,
+      backgroundColor: ok ? Colors.green.shade700 : Colors.red.shade700,
+      colorText: Colors.white,
+      snackPosition: SnackPosition.BOTTOM,
+      margin: const EdgeInsets.all(15),
+    );
+  }
+
+  /// Batch ki ek entry (entryId ya timestamp se dhoondh ke) me changes likho.
+  Future<bool> _saveEntryChanges(
+    Map target,
+    Map<String, dynamic> changes,
+  ) async {
+    if (await _isBatchLockedInStorage()) {
+      _showBatchLockedError();
+      return false;
+    }
+    bool ok = false;
+    if (mounted) setState(() => _isLoading = true);
+    try {
+      await _withWriteLock(() async {
+        final farmersList = _safeDecodeList(
+          await CompanyStore.instance.getString('companyFarmers'),
+        );
+        final String tid = (target['entryId'] ?? '').toString();
+        final String tts = (target['timestamp'] ?? '').toString();
+        final String ttype = (target['type'] ?? '').toString();
+        for (final f in farmersList) {
+          if (f is! Map || f['id'] != widget.farmerId) continue;
+          final batches = f['batches'];
+          if (batches is! List) break;
+          for (final b in batches) {
+            if (b is! Map || b['id'] != _liveBatchData['id']) continue;
+            final entries = b['dailyEntries'];
+            if (entries is! List) break;
+            for (final e in entries) {
+              if (e is! Map) continue;
+              final bool match = tid.isNotEmpty
+                  ? (e['entryId'] ?? '').toString() == tid
+                  : (e['timestamp'] ?? '').toString() == tts &&
+                        (e['type'] ?? '').toString() == ttype;
+              if (!match) continue;
+              e.addAll(changes);
+              e['editedAt'] = DateTime.now().toIso8601String();
+              e['editedBy'] = widget.userRole;
+              ok = true;
+              break;
+            }
+            break;
+          }
+          break;
+        }
+        if (ok) {
+          await CompanyStore.instance.setString(
+            'companyFarmers',
+            json.encode(farmersList),
+          );
+        }
+      });
+    } catch (e) {
+      debugPrint('⚠️ Entry edit save failed: $e');
+      ok = false;
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+    if (!ok) {
+      _editSnack(
+        'Save Fail ❌',
+        'Entry update nahi ho payi. Dobara try karein.',
+      );
+    }
+    return ok;
+  }
+
+  Future<void> _afterEntryEdit(String logMsg) async {
+    await _loadFreshBatchData();
+    _entriesVersion.value++;
+    ActivityLogger.log(
+      actionType: 'EDIT',
+      module: 'Batch',
+      message: 'Batch ${_liveBatchData['batchId']}: $logMsg',
+    );
+    _editSnack('Update Ho Gaya ✅', 'Entry edit save ho gayi.', ok: true);
+  }
+
+  // ───────────── RETURN FEED EDIT ─────────────
+  void _showEditReturnFeedDialog(dynamic row) {
+    final kgC = TextEditingController(text: '${row['returnFeedKg'] ?? ''}');
+    final dateC = TextEditingController(text: '${row['date'] ?? ''}');
+    String type = (row['feedType'] ?? '').toString();
+    if (!['starter', 'grower', 'finisher'].contains(type)) type = 'starter';
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: const Text(
+            'Return Feed Edit ✏️',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _editDateField(ctx, dateC, set),
+                _editField(kgC, 'Return Feed (KG)'),
+                const Text(
+                  'Feed type',
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final t in const [
+                      ['starter', '🐣 Starter'],
+                      ['grower', '🐥 Grower'],
+                      ['finisher', '🐔 Finisher'],
+                    ])
+                      ChoiceChip(
+                        label: Text(t[1]),
+                        selected: type == t[0],
+                        onSelected: (_) => set(() => type = t[0]),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.teal.shade700,
+              ),
+              onPressed: () async {
+                final kg = double.tryParse(kgC.text.trim()) ?? 0.0;
+                if (kg <= 0) {
+                  _editSnack('Invalid ⚠️', 'KG zero se zyada hona chahiye.');
+                  return;
+                }
+                final oldKg = double.tryParse('${row['returnFeedKg']}') ?? 0.0;
+                final String entryId = (row['entryId'] ?? '').toString();
+                final stock = await ensureFeedStockMigrated();
+                int oldS = -1, oldR = -1;
+                for (int i = 0; i < stock.length && oldS == -1; i++) {
+                  final rl = (stock[i]['returns'] as List?) ?? [];
+                  for (int j = 0; j < rl.length; j++) {
+                    if (rl[j] is Map && rl[j]['entryId'] == entryId) {
+                      oldS = i;
+                      oldR = j;
+                      break;
+                    }
+                  }
+                }
+                if (oldS != -1) {
+                  final bool sameType = stock[oldS]['id'] == type;
+                  final double availNow = feedReturnAvailable(stock[oldS]);
+                  final double availAfter = sameType
+                      ? availNow - oldKg + kg
+                      : availNow - oldKg;
+                  if (availAfter < -0.0001) {
+                    _editSnack(
+                      'Edit Nahi Ho Sakta ⚠️',
+                      'Is return feed ka kuch hissa pehle hi doosre farmer ko allocate ho chuka hai.',
+                    );
+                    return;
+                  }
+                }
+                Navigator.pop(ctx);
+                final ok = await _saveEntryChanges(row, {
+                  'returnFeedKg': kg,
+                  'feedType': type,
+                  'date': dateC.text.trim(),
+                  'transactionDate': dateC.text.trim(),
+                });
+                if (!ok) return;
+                try {
+                  Map<String, dynamic> rec;
+                  if (oldS != -1) {
+                    rec = Map<String, dynamic>.from(
+                      (stock[oldS]['returns'] as List)[oldR] as Map,
+                    );
+                    (stock[oldS]['returns'] as List).removeAt(oldR);
+                  } else {
+                    rec = {
+                      'id': 'ret-$entryId',
+                      'entryId': entryId,
+                      'farmerId': widget.farmerId,
+                      'farmerName': '',
+                      'batchId': _liveBatchData['batchId']?.toString() ?? '',
+                    };
+                  }
+                  rec['kg'] = kg;
+                  rec['date'] = _parseDMY(dateC.text.trim()).toIso8601String();
+                  final nIdx = stock.indexWhere((x) => x['id'] == type);
+                  if (nIdx != -1) {
+                    final l = (stock[nIdx]['returns'] as List?) ?? [];
+                    l.add(rec);
+                    stock[nIdx]['returns'] = l;
+                    await CompanyStore.instance.saveJsonList(
+                      'feedStockList',
+                      stock,
+                    );
+                  }
+                } catch (e) {
+                  debugPrint('⚠️ Return stock edit sync failed: $e');
+                }
+                await _afterEntryEdit(
+                  'Return Feed edit: ${oldKg.toStringAsFixed(1)} → ${kg.toStringAsFixed(1)} KG ($type).',
+                );
+              },
+              child: const Text(
+                'Save',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ───────────── SALE EDIT ─────────────
+  Map<String, dynamic> _saleSnapshotFor(double avg) {
+    final bool hasValidWeight = avg > 0;
+    final bool isBig = avg > 1.2;
+    double adminRate = 0.0;
+    String category = 'unknown';
+    Map<String, dynamic>? snap;
+    if (hasValidWeight) {
+      category = isBig ? 'big' : 'small';
+      if (_appliedRuleId == 1) {
+        adminRate = isBig ? _r1BigAdminCost : _r1SmAdminCost;
+        snap = {
+          'ruleId': 1,
+          'sizeCategory': category,
+          'feedRate': isBig ? _r1BigFeedRate : _r1SmFeedRate,
+          'chicksRate': isBig ? _r1BigChicksRate : _r1SmChicksRate,
+          'adminCost': adminRate,
+          'kgPerBag': isBig ? _r1BigKgPerBag : _r1SmKgPerBag,
+          'targetCost': isBig ? _r1BigTargetCost : _r1SmTargetCost,
+          'baseComm': isBig ? _r1BigBaseComm : _r1SmBaseComm,
+          'savingsShare': isBig ? _r1BigSavingsShare : _r1SmSavingsShare,
+          'exceededShare': isBig ? _r1BigExceededShare : _r1SmExceededShare,
+          'rateBonusThresh': isBig
+              ? _r1BigRateBonusThresh
+              : _r1SmRateBonusThresh,
+          'rateBonusShare': isBig ? _r1BigRateBonusShare : _r1SmRateBonusShare,
+          'medicineInProd': isBig ? _r1BigMedicineInProd : _r1SmMedicineInProd,
+        };
+      } else if (_appliedRuleId == 2) {
+        snap = {
+          'ruleId': 2,
+          'baseRate': _r2BaseRate,
+          'goodMin': _r2GoodMin,
+          'goodMax': _r2GoodMax,
+          'normMin': _r2NormMin,
+          'normMax': _r2NormMax,
+          'bonus': _r2Bonus,
+          'penalty': _r2Penalty,
+          'isRupeeMode': _r2IsRupeeMode,
+          'isMedIncludeProd': _r2IsMedIncludeProd,
+          'useConvFcr': _r2UseConvFcr,
+        };
+      }
+    }
+    return {'category': category, 'adminRate': adminRate, 'snapshot': snap};
+  }
+
+  void _showEditSaleDialog(dynamic row) {
+    final buyerC = TextEditingController(text: '${row['buyerName'] ?? ''}');
+    final chicksC = TextEditingController(text: '${row['chicksSold'] ?? ''}');
+    final wtC = TextEditingController(text: '${row['totalWeightSold'] ?? ''}');
+    final rateC = TextEditingController(text: '${row['pricePerKg'] ?? ''}');
+    final dateC = TextEditingController(text: '${row['date'] ?? ''}');
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          final int c = int.tryParse(chicksC.text.trim()) ?? 0;
+          final double w = double.tryParse(wtC.text.trim()) ?? 0.0;
+          final double r = double.tryParse(rateC.text.trim()) ?? 0.0;
+          final double avg = c > 0 ? w / c : 0.0;
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            title: const Text(
+              'Sale Edit ✏️',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _editDateField(ctx, dateC, set),
+                  _editField(buyerC, 'Buyer Name', kb: TextInputType.text),
+                  _editField(
+                    chicksC,
+                    'Sold Chicks (pcs)',
+                    kb: TextInputType.number,
+                    set: set,
+                  ),
+                  _editField(wtC, 'Total Weight (KG)', set: set),
+                  _editField(rateC, 'Rate (₹/KG)', set: set),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      'Avg Weight: ${avg.toStringAsFixed(3)} kg\nTotal Cash: ₹${(w * r).toStringAsFixed(2)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.orange.shade800,
+                ),
+                onPressed: () async {
+                  if (buyerC.text.trim().isEmpty ||
+                      c <= 0 ||
+                      w <= 0 ||
+                      r <= 0) {
+                    _editSnack(
+                      'Invalid ⚠️',
+                      'Buyer, chicks, weight aur rate sab bharna zaroori hai (zero se zyada).',
+                    );
+                    return;
+                  }
+                  int initial =
+                      int.tryParse('${_liveBatchData['chicksCount']}') ?? 0;
+                  int mort = 0, sold = 0;
+                  for (final e in _dailyEntries) {
+                    if (identical(e, row)) continue;
+                    final t = e['type'].toString().toLowerCase();
+                    if (t == 'cost') {
+                      mort += int.tryParse(e['mortality'].toString()) ?? 0;
+                    } else if (t == 'sale') {
+                      sold += int.tryParse(e['chicksSold'].toString()) ?? 0;
+                    }
+                  }
+                  final live = initial - mort - sold;
+                  if (c > live) {
+                    _editSnack(
+                      'Invalid Sale ⚠️',
+                      'Sold chicks ($c) available chicks ($live) se jyada nahi ho sakte.',
+                    );
+                    return;
+                  }
+                  final Map<String, dynamic> ch = {
+                    'buyerName': buyerC.text.trim(),
+                    'chicksSold': c.toString(),
+                    'totalWeightSold': wtC.text.trim(),
+                    'pricePerKg': rateC.text.trim(),
+                    'avgWeightSold': avg.toStringAsFixed(3),
+                    'totalMoney': (w * r).toStringAsFixed(2),
+                    'date': dateC.text.trim(),
+                    'transactionDate': dateC.text.trim(),
+                  };
+                  final snapInfo = _saleSnapshotFor(avg);
+                  if ((row['sizeCategoryAtSale'] ?? '').toString() !=
+                      snapInfo['category']) {
+                    ch['sizeCategoryAtSale'] = snapInfo['category'];
+                    ch['adminRateAtSale'] = snapInfo['adminRate'];
+                    ch['appliedRuleIdAtSale'] = _appliedRuleId;
+                    ch['ruleSnapshotAtSale'] = snapInfo['snapshot'];
+                  }
+                  Navigator.pop(ctx);
+                  final ok = await _saveEntryChanges(row, ch);
+                  if (ok) {
+                    await _afterEntryEdit(
+                      'Sale edit: ${row['chicksSold']} pcs → $c pcs, ₹${row['totalMoney']} → ₹${(w * r).toStringAsFixed(2)}.',
+                    );
+                  }
+                },
+                child: const Text(
+                  'Save',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  // ───────────── DIN KI ENTRY (COST) EDIT ─────────────
+  void _showEditCostDialog(dynamic row) {
+    final bool fromAlloc = (row['source'] ?? '').toString() == 'feedAllocation';
+    final bool isFeed =
+        fromAlloc ||
+        row['isFeedEntry'] == true ||
+        (int.tryParse('${row['feed']}') ?? 0) != 0;
+    String s(dynamic v) => v == null ? '' : v.toString();
+    final dateC = TextEditingController(text: s(row['date']));
+    final wtC = TextEditingController(
+      text: _normalizeWeightKg(row['weight']) > 0
+          ? _weightLabel(row['weight'])
+          : '',
+    );
+    final mortC = TextEditingController(
+      text: (int.tryParse('${row['mortality']}') ?? 0) == 0
+          ? ''
+          : s(row['mortality']),
+    );
+    final remC = TextEditingController(text: s(row['remainingFeed']));
+    final sB = TextEditingController(text: s(row['feedStarterBags']));
+    final gB = TextEditingController(text: s(row['feedGrowerBags']));
+    final fB = TextEditingController(text: s(row['feedFinisherBags']));
+    final sK = TextEditingController(text: s(row['feedStarterKgPerBag']));
+    final gK = TextEditingController(text: s(row['feedGrowerKgPerBag']));
+    final fK = TextEditingController(text: s(row['feedFinisherKgPerBag']));
+    const signed = TextInputType.numberWithOptions(signed: true);
+
+    Widget feedRow(
+      String label,
+      TextEditingController b,
+      TextEditingController k,
+      StateSetter set,
+    ) => Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: b,
+              keyboardType: signed,
+              onChanged: (_) => set(() {}),
+              decoration: InputDecoration(
+                labelText: '$label bags',
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              controller: k,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              onChanged: (_) => set(() {}),
+              decoration: InputDecoration(
+                labelText: 'KG/bag',
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            title: Text(
+              isFeed ? 'Feed Entry Edit ✏️' : 'Din ki Entry Edit ✏️',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _editDateField(ctx, dateC, set),
+                  if (!isFeed) ...[
+                    _editField(wtC, 'Average Weight (KG ya gram)'),
+                    _editField(mortC, 'Mortality', kb: TextInputType.number),
+                    _editField(
+                      remC,
+                      'Remaining Feed (bags, optional)',
+                      kb: TextInputType.number,
+                    ),
+                  ],
+                  if (isFeed) ...[
+                    feedRow('Starter', sB, sK, set),
+                    feedRow('Grower', gB, gK, set),
+                    feedRow('Finisher', fB, fK, set),
+                    if (fromAlloc)
+                      const Text(
+                        'Ye feed company stock se allocate hua tha — bags badalne par company stock bhi update hoga.',
+                        style: TextStyle(fontSize: 11, color: Colors.black54),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: primaryGreen),
+                onPressed: () async {
+                  final Map<String, dynamic> ch = {
+                    'date': dateC.text.trim(),
+                    'transactionDate': dateC.text.trim(),
+                  };
+                  Future<void> Function()? stockSync;
+
+                  if (!isFeed) {
+                    final String wText = _normalizeWeightText(wtC.text);
+                    final int mort = int.tryParse(mortC.text.trim()) ?? 0;
+                    if (mort < 0) {
+                      _editSnack(
+                        'Invalid ⚠️',
+                        'Mortality negative nahi ho sakti.',
+                      );
+                      return;
+                    }
+                    int initial =
+                        int.tryParse('${_liveBatchData['chicksCount']}') ?? 0;
+                    int otherMort = 0, sold = 0;
+                    for (final e in _dailyEntries) {
+                      if (identical(e, row)) continue;
+                      final t = e['type'].toString().toLowerCase();
+                      if (t == 'cost') {
+                        otherMort +=
+                            int.tryParse(e['mortality'].toString()) ?? 0;
+                      } else if (t == 'sale') {
+                        sold += int.tryParse(e['chicksSold'].toString()) ?? 0;
+                      }
+                    }
+                    if (mort + otherMort + sold > initial) {
+                      _editSnack(
+                        'Invalid Mortality ⚠️',
+                        'Mortality ($mort) available chicks se jyada nahi ho sakti.',
+                      );
+                      return;
+                    }
+                    ch['weight'] = wText.isEmpty ? '0' : wText;
+                    ch['mortality'] = mort.toString();
+                    ch['remainingFeed'] = remC.text.trim();
+                  } else {
+                    final int nS = int.tryParse(sB.text.trim()) ?? 0;
+                    final int nG = int.tryParse(gB.text.trim()) ?? 0;
+                    final int nF = int.tryParse(fB.text.trim()) ?? 0;
+                    final double kS = double.tryParse(sK.text.trim()) ?? 50.0;
+                    final double kG = double.tryParse(gK.text.trim()) ?? 50.0;
+                    final double kF = double.tryParse(fK.text.trim()) ?? 50.0;
+                    final int total = nS + nG + nF;
+                    int others = 0;
+                    for (final e in _dailyEntries) {
+                      if (identical(e, row)) continue;
+                      if (e['type'].toString().toLowerCase() == 'cost') {
+                        others += int.tryParse(e['feed'].toString()) ?? 0;
+                      }
+                    }
+                    if (others + total < 0) {
+                      _editSnack(
+                        'Invalid ⚠️',
+                        'Total feed bags minus me nahi ja sakte.',
+                      );
+                      return;
+                    }
+                    final double retKg =
+                        double.tryParse('${row['feedReturnKg'] ?? 0}') ?? 0.0;
+                    ch['feed'] = total.toString();
+                    ch['feedStarterBags'] = nS;
+                    ch['feedGrowerBags'] = nG;
+                    ch['feedFinisherBags'] = nF;
+                    ch['feedStarterKgPerBag'] = kS;
+                    ch['feedGrowerKgPerBag'] = kG;
+                    ch['feedFinisherKgPerBag'] = kF;
+                    ch['feedTotalKg'] = nS * kS + nG * kG + nF * kF + retKg;
+
+                    if (fromAlloc) {
+                      // Company stock ke allocation records ko sync karo
+                      final stock = await ensureFeedStockMigrated();
+                      final String batchIdStr =
+                          (_liveBatchData['batchId'] ?? '').toString();
+                      final String oldTs = (row['timestamp'] ?? '').toString();
+                      final String oldDate = (row['date'] ?? '').toString();
+                      final bool dateChanged = oldDate != dateC.text.trim();
+                      String newTs = oldTs;
+                      if (dateChanged) {
+                        final nd = _parseDMY(dateC.text.trim());
+                        final od = DateTime.tryParse(oldTs) ?? DateTime.now();
+                        newTs = DateTime(
+                          nd.year,
+                          nd.month,
+                          nd.day,
+                          od.hour,
+                          od.minute,
+                          od.second,
+                          od.millisecond,
+                        ).toIso8601String();
+                        ch['timestamp'] = newTs;
+                      }
+                      final Map<String, List<double>> want = {
+                        'starter': [nS.toDouble(), kS],
+                        'grower': [nG.toDouble(), kG],
+                        'finisher': [nF.toDouble(), kF],
+                      };
+                      final Map<String, double> oldBags = {
+                        'starter':
+                            (row['feedStarterBags'] as num?)?.toDouble() ?? 0.0,
+                        'grower':
+                            (row['feedGrowerBags'] as num?)?.toDouble() ?? 0.0,
+                        'finisher':
+                            (row['feedFinisherBags'] as num?)?.toDouble() ??
+                            0.0,
+                      };
+                      final List<List<dynamic>> plan =
+                          []; // [stockIdx, allocIdx, newQty, kg]
+                      for (final id in want.keys) {
+                        final nQty = want[id]![0];
+                        final oQty = oldBags[id] ?? 0.0;
+                        final sIdx = stock.indexWhere((x) => x['id'] == id);
+                        if (sIdx == -1) continue;
+                        final al = (stock[sIdx]['allocations'] as List?) ?? [];
+                        int aIdx = -1;
+                        for (int i = 0; i < al.length; i++) {
+                          final a = al[i];
+                          if (a is Map &&
+                              a['batchId']?.toString() == batchIdStr &&
+                              a['allocatedOn']?.toString() == oldTs &&
+                              oQty > 0) {
+                            aIdx = i;
+                            break;
+                          }
+                        }
+                        if (aIdx == -1) {
+                          if (nQty > 0 && oQty <= 0) {
+                            _editSnack(
+                              'Edit Nahi Ho Sakta ⚠️',
+                              'Is entry me ${kFeedTypeNamesLocal(id)} allocate nahi hua tha. Naya type yaha add nahi ho sakta — Allocate to Farmer se karein.',
+                            );
+                            return;
+                          }
+                          continue; // purani entry, stock me record nahi
+                        }
+                        final double delta = nQty - oQty;
+                        if (delta > 0) {
+                          final rem = computeFeedRemaining(stock[sIdx]);
+                          if (delta > rem) {
+                            _editSnack(
+                              'Stock Kam Hai ⚠️',
+                              '${kFeedTypeNamesLocal(id)}: company stock me sirf ${rem.toStringAsFixed(0)} bag bache hain, ${delta.toStringAsFixed(0)} aur chahiye.',
+                            );
+                            return;
+                          }
+                        }
+                        plan.add([sIdx, aIdx, nQty, want[id]![1]]);
+                      }
+                      stockSync = () async {
+                        for (final pl in plan) {
+                          final al = stock[pl[0] as int]['allocations'] as List;
+                          final a = al[pl[1] as int] as Map;
+                          final double nq = pl[2] as double;
+                          if (nq <= 0) {
+                            al.removeAt(pl[1] as int);
+                          } else {
+                            a['qty'] = nq;
+                            a['kgPerBag'] = pl[3];
+                            a['allocatedOn'] = newTs;
+                          }
+                        }
+                        // Return-feed allocations ki date bhi saath rakho
+                        if (dateChanged) {
+                          for (final st in stock) {
+                            for (final ra
+                                in ((st['returnAllocations'] as List?) ?? [])) {
+                              if (ra is Map &&
+                                  ra['batchId']?.toString() == batchIdStr &&
+                                  ra['allocatedOn']?.toString() == oldTs) {
+                                ra['allocatedOn'] = newTs;
+                              }
+                            }
+                          }
+                        }
+                        await CompanyStore.instance.saveJsonList(
+                          'feedStockList',
+                          stock,
+                        );
+                      };
+                    }
+                  }
+
+                  Navigator.pop(ctx);
+                  final ok = await _saveEntryChanges(row, ch);
+                  if (!ok) return;
+                  if (stockSync != null) {
+                    try {
+                      await stockSync();
+                    } catch (e) {
+                      debugPrint('⚠️ Stock sync failed: $e');
+                    }
+                  }
+                  await _afterEntryEdit(
+                    '${isFeed ? "Feed" : "Din ki"} entry edit (${row['date']}).',
+                  );
+                },
+                child: const Text(
+                  'Save',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  String kFeedTypeNamesLocal(String id) =>
+      id == 'starter' ? 'Starter' : (id == 'grower' ? 'Grower' : 'Finisher');
 
   Widget _buildLogMetricRow(String labelTitle, String metricDataValue) {
     return Column(
@@ -8166,6 +9061,124 @@ class _BatchDetailScreenState extends State<BatchDetailScreen> {
             ),
           ),
       ],
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ✅ NEW: DATA SHEETS SCREEN — poora batch history (filter ke saath)
+// ═══════════════════════════════════════════════════════════════════════════
+class _BatchDataSheetsPage extends StatefulWidget {
+  final _BatchDetailScreenState owner;
+  const _BatchDataSheetsPage({required this.owner});
+
+  @override
+  State<_BatchDataSheetsPage> createState() => _BatchDataSheetsPageState();
+}
+
+class _BatchDataSheetsPageState extends State<_BatchDataSheetsPage> {
+  String _filter = 'all';
+
+  @override
+  Widget build(BuildContext context) {
+    final o = widget.owner;
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F5F5),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF1B5E20),
+        foregroundColor: Colors.white,
+        title: Text(
+          'Data Sheets • ${o._liveBatchData['batchId'] ?? ''}',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+      ),
+      body: ValueListenableBuilder<int>(
+        valueListenable: o._entriesVersion,
+        builder: (context, _, __) {
+          final all = o._dailyEntries.reversed.toList();
+          bool match(dynamic e) {
+            final t = e['type'].toString().toLowerCase();
+            switch (_filter) {
+              case 'daily':
+                return t == 'cost' && e['isFeedEntry'] != true;
+              case 'feed':
+                return t == 'cost' && e['isFeedEntry'] == true ||
+                    (t == 'cost' &&
+                        (int.tryParse(e['feed'].toString()) ?? 0) != 0);
+              case 'sale':
+                return t == 'sale';
+              case 'medicine':
+                return t == 'medicine';
+              case 'return':
+                return t == 'returnfeed';
+            }
+            return true;
+          }
+
+          final rows = all.where(match).toList();
+          const chips = [
+            ['all', 'Sab'],
+            ['daily', 'Din ki Entry'],
+            ['feed', 'Feed'],
+            ['sale', 'Sale'],
+            ['medicine', 'Medicine'],
+            ['return', 'Return Feed'],
+          ];
+          return Column(
+            children: [
+              SizedBox(
+                height: 52,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  children: [
+                    for (final c in chips)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(c[1]),
+                          selected: _filter == c[0],
+                          onSelected: (_) => setState(() => _filter = c[0]),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${rows.length} entries',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.black54,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: rows.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'Is filter me koi entry nahi hai.',
+                          style: TextStyle(color: Colors.grey),
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                        itemCount: rows.length,
+                        itemBuilder: (ctx, i) => o._buildLogCard(ctx, rows[i]),
+                      ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
